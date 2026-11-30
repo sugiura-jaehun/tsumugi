@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tsumugi}
+      POSTGRES_USER: ${POSTGRES_USER:-tsumugi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  hata:
+    build:
+      context: .
+      dockerfile: apps/hata/Dockerfile
+      target: development
+    user: "${STORAGE_UID:-1000}:${STORAGE_GID:-1000}"
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-tsumugi}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tsumugi}"
+      REDIS_URL: "redis://redis:6379"
+      JWT_SECRET: ${JWT_SECRET:-development-only-change-this-secret}
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+      API_PUBLIC_ENDPOINT: "${EXPO_PUBLIC_API_URL:-http://localhost:3000}"
+    ports: ["3000:3000"]
+    volumes:
+      - ./apps/hata:/app/apps/hata
+      - ${ORIGINAL_STORAGE_HOST_PATH:-./storage}:/storage
+      - ${DERIVED_STORAGE_HOST_PATH:-./derived-storage}:/derived:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  weaver:
+    build: ../weaver
+    restart: unless-stopped
+    user: "${STORAGE_UID:-1000}:${STORAGE_GID:-1000}"
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-tsumugi}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tsumugi}"
+      REDIS_URL: "redis://redis:6379"
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+    volumes:
+      - ${ORIGINAL_STORAGE_HOST_PATH:-./storage}:/storage:ro
+      - ${DERIVED_STORAGE_HOST_PATH:-./derived-storage}:/derived
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  ito:
+    build:
+      context: .
+      dockerfile: apps/ito/Dockerfile
+    environment:
+      # Docker 内部 IP ではなく、Expo Go から到達できるホストの LAN IP を広告する。
+      REACT_NATIVE_PACKAGER_HOSTNAME: "${TSUMUGI_LAN_HOST:-host.docker.internal}"
+      EXPO_PUBLIC_API_URL: "${EXPO_PUBLIC_API_URL:-http://localhost:3000}"
+      # Expo Go の開発マニフェスト署名に使うCLI認証。値は .env の EXPO_TOKEN にのみ置く。
+      EXPO_TOKEN: "${EXPO_TOKEN:-}"
+    ports: ["8081:8081", "19000:19000", "19001:19001", "19002:19002"]
+    volumes:
+      - ./apps/ito:/app/apps/ito
+    stdin_open: true
+    tty: true
+
+volumes:
+  postgres_data:
+  redis_data:

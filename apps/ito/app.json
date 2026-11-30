@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Tsumugi",
+    "slug": "tsumugi-ito",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tsumugi.ito"
+    },
+    "android": {
+      "package": "com.tsumugi.ito",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "家族に共有する写真と動画を選ぶため、写真ライブラリへのアクセスを許可してください。",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "選択した家族の思い出を写真ライブラリに保存するため、アクセスを許可してください。"
+        }
+      ],
+      "expo-secure-store",
+      "expo-video",
+      "expo-image",
+      "expo-status-bar"
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

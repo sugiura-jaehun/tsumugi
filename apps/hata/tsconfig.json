@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "skipLibCheck": true,
+    "paths": {
+      "@tsumugi/contracts": ["../../packages/contracts/src/index.d.ts"]
+    }
+  },
+  "include": ["src"]
+}

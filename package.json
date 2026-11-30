@@ -1,0 +1,11 @@
+{
+  "name": "tsumugi",
+  "private": true,
+  "packageManager": "pnpm@10.27.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @tsumugi/hata --filter @tsumugi/ito dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @tsumugi/hata test",
+    "db:migrate": "pnpm --filter @tsumugi/hata db:migrate"
+  }
+}

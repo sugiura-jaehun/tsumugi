@@ -1,0 +1,9 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@tsumugi/contracts": ["../../packages/contracts/src/index.d.ts"]
+    }
+  }
+}

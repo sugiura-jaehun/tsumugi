@@ -1,0 +1,87 @@
+# Isolated disposable integration environment; no host ports or real media mounts.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tsumugi
+      POSTGRES_USER: tsumugi
+      POSTGRES_PASSWORD: integration-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tsumugi"]
+      interval: 1s
+      retries: 30
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+  hata:
+    build:
+      context: .
+      dockerfile: apps/hata/Dockerfile
+      target: production
+    environment:
+      DATABASE_URL: postgres://tsumugi:integration-only@postgres:5432/tsumugi
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: integration-only-long-test-secret
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+      API_PUBLIC_ENDPOINT: http://hata:3000
+    volumes:
+      - originals:/storage
+      - derived:/derived:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      retries: 30
+  weaver:
+    build: ../weaver
+    environment:
+      DATABASE_URL: postgres://tsumugi:integration-only@postgres:5432/tsumugi
+      REDIS_URL: redis://redis:6379
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+    volumes:
+      - originals:/storage:ro
+      - derived:/derived
+    # Disposable volumes are created as root; deployed containers use STORAGE_UID/GID.
+    user: "0:0"
+    depends_on:
+      hata: { condition: service_healthy }
+  fixtures:
+    image: tsumugi-weaver-media-test
+    build:
+      context: ../weaver
+      target: test
+    pull_policy: build
+    volumes: ["fixtures:/fixtures"]
+    command:
+      - sh
+      - -ec
+      - |
+        convert -size 2701x1001 gradient:red-blue /fixtures/photo.png
+        convert /fixtures/photo.png /fixtures/photo.heic 2>/dev/null
+        convert /fixtures/photo.png /fixtures/photo.jpeg
+        ffmpeg -y -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x180:d=1 -f lavfi -i sine=frequency=440:duration=1 -c:v libx264 -c:a aac -shortest /fixtures/video.mov
+  test:
+    build:
+      context: .
+      dockerfile: apps/hata/Dockerfile
+      target: production
+    command: ["node", "tests/media.integration.mjs"]
+    volumes:
+      - fixtures:/fixtures:ro
+      - originals:/storage:ro
+      - derived:/derived:ro
+    depends_on:
+      fixtures: { condition: service_completed_successfully }
+      hata: { condition: service_healthy }
+      weaver: { condition: service_started }
+volumes:
+  originals:
+  derived:
+  fixtures:

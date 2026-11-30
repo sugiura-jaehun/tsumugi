@@ -1,0 +1,65 @@
+# Standalone deployment on hata. Never start a local weaver here.
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tsumugi}
+      POSTGRES_USER: ${POSTGRES_USER:-tsumugi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports: ["${HATA_LAN_IP:?Set HATA_LAN_IP}:5432:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports: ["${HATA_LAN_IP:?Set HATA_LAN_IP}:6379:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
+      interval: 5s
+      retries: 20
+  hata:
+    build:
+      context: .
+      dockerfile: apps/hata/Dockerfile
+      target: production
+    restart: unless-stopped
+    user: "${STORAGE_UID:-1000}:${STORAGE_GID:-1000}"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with host postgres}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL with host redis and password}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      API_PUBLIC_ENDPOINT: ${EXPO_PUBLIC_API_URL:?Set EXPO_PUBLIC_API_URL}
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+    # Debian host Nginx is the public entry point.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - type: bind
+        source: ${ORIGINAL_STORAGE_HOST_PATH:?Set path to weaver SSD NFS mount}
+        target: /storage
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DERIVED_STORAGE_HOST_PATH:?Set hata local derived directory}
+        target: /derived
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+volumes:
+  postgres_data:
+  redis_data:

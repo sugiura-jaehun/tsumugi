@@ -1,0 +1,63 @@
+import type { FastifyInstance } from 'fastify';
+import { sql } from '../db/client.js';
+import { checkRedis } from '../queue.js';
+import { checkStorage } from '../storage.js';
+
+const READINESS_PROBE_TIMEOUT_MS = 2500;
+
+/**
+ * タイムアウト付きで依存サービスの健全性を検査する。
+ * いずれかのプローブがハングしても `/ready` 全体の応答が遅延しないようにする。
+ */
+async function probeWithTimeout(task: () => Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      task(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), READINESS_PROBE_TIMEOUT_MS);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * ヘルスチェック（Liveness / Readiness）ルートを登録する。
+ */
+export function registerHealthRoutes(app: FastifyInstance): void {
+  // プロセス生存確認。weaver 起動前でも通過できるよう依存先チェックを含めない。
+  app.get('/health', async () => ({ status: 'ok' }));
+
+  // DB・Redis・両ストレージ・weaver ハートビートの全依存先を一括検証する。
+  app.get('/ready', async (_request, reply) => {
+    const [database, redis, storage, worker] = await Promise.all([
+      probeWithTimeout(async () => {
+        await sql`SELECT 1`;
+      }),
+      probeWithTimeout(checkRedis),
+      probeWithTimeout(checkStorage),
+      probeWithTimeout(async () => {
+        const rows = await sql`
+          SELECT id
+          FROM worker_health
+          WHERE seen_at > now() - interval '45 seconds'
+        `;
+        if (rows.length === 0) {
+          throw new Error('worker unavailable');
+        }
+      }),
+    ]);
+
+    const checks = { database, redis, storage, worker };
+    const ok = Object.values(checks).every(Boolean);
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'degraded',
+      checks,
+    });
+  });
+}
