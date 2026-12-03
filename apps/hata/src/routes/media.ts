@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { CursorPage, MediaDto, MediaStatus } from '@tsumugi/contracts';
 import { requireUser } from '../auth.js';
 import { sql } from '../db/client.js';
-import { createDownloadUrl } from '../storage.js';
+import { AppError } from '../errors.js';
+import { createDownloadUrl, deleteObjectIfWritable } from '../storage.js';
 
 const mediaIdParamsSchema = z.object({ id: z.uuid() });
 
@@ -71,6 +72,77 @@ export function registerMediaRoutes(app: FastifyInstance): void {
     }
 
     return toMediaDto(row);
+  });
+
+  app.delete('/v1/media/:id', { preHandler: requireUser }, async (request, reply) => {
+    const { id } = mediaIdParamsSchema.parse(request.params);
+
+    type DeletableMediaRow = {
+      id: string;
+      author_id: string;
+      original_key: string;
+      paired_video_key: string | null;
+      processed_key: string | null;
+      processed_paired_video_key: string | null;
+      thumbnail_key: string | null;
+    };
+
+    // weaver が変換トランザクションで行ロック中の場合、長時間待たせず 409 で即座に返す。
+    const deleted = await sql.begin(async (tx) => {
+      const db = tx as unknown as typeof sql;
+      let target: DeletableMediaRow | undefined;
+
+      try {
+        [target] = await db<DeletableMediaRow[]>`
+          SELECT
+            id, author_id, original_key, paired_video_key,
+            processed_key, processed_paired_video_key, thumbnail_key
+          FROM media
+          WHERE id = ${id} AND family_id = ${request.user.familyId}
+          FOR UPDATE NOWAIT
+        `;
+      } catch (error) {
+        if ((error as { code?: string } | undefined)?.code === '55P03') {
+          throw new AppError(
+            409,
+            '変換処理中のため削除できません。完了後にもう一度お試しください。',
+          );
+        }
+        throw error;
+      }
+
+      if (!target) {
+        throw new AppError(404, 'メディアが見つかりません。');
+      }
+
+      if (request.user.role !== 'owner' && target.author_id !== request.user.sub) {
+        throw new AppError(403, '自分が投稿した写真・動画のみ削除できます。');
+      }
+
+      await db`DELETE FROM media WHERE id = ${id} AND family_id = ${request.user.familyId}`;
+      return target;
+    });
+
+    // DB 削除を確定してからストレージ上の実ファイルを片付ける（変換済み側は RO マウントならスキップ）。
+    const keysToRemove = new Set(
+      [
+        deleted.original_key,
+        deleted.paired_video_key,
+        deleted.processed_key,
+        deleted.processed_paired_video_key,
+        deleted.thumbnail_key,
+      ].filter((key): key is string => Boolean(key)),
+    );
+
+    for (const key of keysToRemove) {
+      try {
+        await deleteObjectIfWritable(key);
+      } catch (error) {
+        request.log.warn({ err: error, key, mediaId: id }, 'Failed to remove media file from storage');
+      }
+    }
+
+    return reply.code(204).send();
   });
 
   app.get('/v1/media', { preHandler: requireUser }, async (request): Promise<CursorPage<MediaDto>> => {

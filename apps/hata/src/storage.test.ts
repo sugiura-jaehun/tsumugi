@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import {
   createDownloadToken,
+  deleteObjectIfWritable,
   readDownloadToken,
   resolveStoragePath,
   storeObject,
@@ -124,6 +125,11 @@ describe('storage utilities', () => {
 
       const files = await readdir(join(tempRoots.originalRoot, 'family-1/original'));
       assert.deepEqual(files, ['sample.jpg']);
+
+      // 削除処理は実ファイルを消し、存在しないキーに対しても冪等に成功する
+      assert.equal(await deleteObjectIfWritable('family-1/original/sample.jpg', tempRoots), true);
+      assert.equal(await deleteObjectIfWritable('family-1/original/missing.jpg', tempRoots), true);
+      assert.deepEqual(await readdir(join(tempRoots.originalRoot, 'family-1/original')), []);
     } finally {
       await rm(tempBase, { recursive: true, force: true });
     }

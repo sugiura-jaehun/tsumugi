@@ -5,24 +5,43 @@ type Props = {
   selectedCount: number;
   downloadableCount: number;
   downloading: boolean;
+  deleting: boolean;
   error: string | null;
   onDownload: () => void;
+  onDelete: () => void;
   onCancel: () => void;
 };
 
-/** 複数メディア選択中に画面下部へ表示する一括ダウンロードアクションバー。 */
+/**
+ * 複数メディア選択中に画面下部へ表示する操作バー。
+ * 左端に選択解除（×）、右側にダウンロードと削除（赤ボタン）を配置する。
+ */
 export function SelectionBar({
   selectedCount,
   downloadableCount,
   downloading,
+  deleting,
   error,
   onDownload,
+  onDelete,
   onCancel,
 }: Props) {
-  const downloadDisabled = downloading || downloadableCount === 0;
+  const busy = downloading || deleting;
+  const downloadDisabled = busy || downloadableCount === 0;
+  const deleteDisabled = busy || selectedCount === 0;
 
   return (
     <View style={styles.bar}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="選択を解除"
+        disabled={busy}
+        onPress={onCancel}
+        style={[styles.closeButton, busy && styles.disabled]}
+      >
+        <Text style={styles.closeLabel}>×</Text>
+      </Pressable>
+
       <View style={styles.textGroup}>
         <Text style={styles.count}>{selectedCount}件を選択中</Text>
         {error && (
@@ -32,29 +51,36 @@ export function SelectionBar({
         )}
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        disabled={downloadDisabled}
-        onPress={onDownload}
-        style={[styles.downloadButton, downloadDisabled && styles.disabled]}
-      >
-        {downloading ? (
-          <ActivityIndicator color={colors.textInverse} />
-        ) : (
-          <Text style={styles.downloadLabel}>
-            ダウンロード{downloadableCount > 0 ? `（${downloadableCount}）` : ''}
-          </Text>
-        )}
-      </Pressable>
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={downloadDisabled}
+          onPress={onDownload}
+          style={[styles.downloadButton, downloadDisabled && styles.disabled]}
+        >
+          {downloading ? (
+            <ActivityIndicator color={colors.textInverse} />
+          ) : (
+            <Text style={styles.actionLabel}>
+              ダウンロード{downloadableCount > 0 ? `（${downloadableCount}）` : ''}
+            </Text>
+          )}
+        </Pressable>
 
-      <Pressable
-        accessibilityRole="button"
-        disabled={downloading}
-        onPress={onCancel}
-        style={styles.cancelButton}
-      >
-        <Text style={styles.cancelLabel}>解除</Text>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="選択した項目を削除"
+          disabled={deleteDisabled}
+          onPress={onDelete}
+          style={[styles.deleteButton, deleteDisabled && styles.disabled]}
+        >
+          {deleting ? (
+            <ActivityIndicator color={colors.textInverse} />
+          ) : (
+            <Text style={styles.actionLabel}>削除</Text>
+          )}
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -75,6 +101,20 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 10,
   },
+  closeButton: {
+    alignItems: 'center',
+    backgroundColor: colors.surfaceOnDark,
+    borderRadius: 18,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  closeLabel: {
+    color: colors.textInverse,
+    fontSize: 20,
+    fontWeight: '700',
+    lineHeight: 22,
+  },
   textGroup: {
     flex: 1,
   },
@@ -89,6 +129,11 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     marginTop: 3,
   },
+  actions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
   downloadButton: {
     alignItems: 'center',
     backgroundColor: colors.accentWarm,
@@ -97,21 +142,21 @@ const styles = StyleSheet.create({
     minHeight: 40,
     paddingHorizontal: 12,
   },
-  downloadLabel: {
+  deleteButton: {
+    alignItems: 'center',
+    backgroundColor: colors.danger,
+    borderRadius: 10,
+    justifyContent: 'center',
+    minHeight: 40,
+    minWidth: 60,
+    paddingHorizontal: 12,
+  },
+  actionLabel: {
     color: colors.textInverse,
     fontSize: 13,
     fontWeight: '800',
   },
-  cancelButton: {
-    paddingHorizontal: 4,
-    paddingVertical: 10,
-  },
-  cancelLabel: {
-    color: colors.textInverseMuted,
-    fontSize: 13,
-    fontWeight: '700',
-  },
   disabled: {
-    opacity: 0.65,
+    opacity: 0.55,
   },
 });

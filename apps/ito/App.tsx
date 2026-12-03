@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   SafeAreaView,
   StyleSheet,
@@ -23,6 +24,7 @@ import { useMediaFeed } from './src/hooks/useMediaFeed';
 import {
   clearToken,
   createInvite,
+  deleteMedia,
   fetchFamilyMembers,
   fetchMe,
   getToken,
@@ -57,9 +59,11 @@ export default function App() {
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [selectionMode, setSelectionMode] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
 
-  const { media, nextCursor, loading, setLoading, loadMedia, resetMedia } = useMediaFeed(token);
+  const { media, nextCursor, loading, setLoading, loadMedia, resetMedia, removeMediaItems } =
+    useMediaFeed(token);
 
   const loadFamilyMembers = useCallback(async (accessToken: string) => {
     try {
@@ -119,7 +123,7 @@ export default function App() {
     setEditingMember(null);
     setSelectedMediaIds([]);
     setSelectionMode(false);
-    setDownloadError(null);
+    setSelectionError(null);
   };
 
   const handleSelectMedia = useCallback(async () => {
@@ -188,7 +192,7 @@ export default function App() {
   };
 
   const handleToggleMediaSelection = (id: string) => {
-    setDownloadError(null);
+    setSelectionError(null);
     setSelectionMode(true);
     setSelectedMediaIds((current) =>
       current.includes(id)
@@ -200,7 +204,7 @@ export default function App() {
   const clearSelection = () => {
     setSelectedMediaIds([]);
     setSelectionMode(false);
-    setDownloadError(null);
+    setSelectionError(null);
   };
 
   const selectedMedia = media.filter((item) => selectedMediaIds.includes(item.id));
@@ -210,17 +214,70 @@ export default function App() {
   const handleDownloadSelected = async () => {
     try {
       setDownloading(true);
-      setDownloadError(null);
+      setSelectionError(null);
       const count = await downloadMedia(downloadableMedia);
       setSelectedMediaIds([]);
       Alert.alert('ダウンロード完了', `${count}件をダウンロードしました。`);
     } catch (error) {
-      setDownloadError(
+      setSelectionError(
         error instanceof Error ? error.message : 'ダウンロードに失敗しました。',
       );
     } finally {
       setDownloading(false);
     }
+  };
+
+  const executeDeleteSelected = async () => {
+    if (!token || selectedMediaIds.length === 0) return;
+
+    try {
+      setDeleting(true);
+      setSelectionError(null);
+
+      const deletedIds: string[] = [];
+      let lastError: string | null = null;
+
+      for (const id of selectedMediaIds) {
+        try {
+          await deleteMedia(token, id);
+          deletedIds.push(id);
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : '削除に失敗しました。';
+        }
+      }
+
+      if (deletedIds.length > 0) {
+        removeMediaItems(deletedIds);
+      }
+
+      if (lastError) {
+        const deletedSet = new Set(deletedIds);
+        setSelectedMediaIds((current) => current.filter((id) => !deletedSet.has(id)));
+        setSelectionError(lastError);
+      } else {
+        clearSelection();
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedMediaIds.length === 0 || deleting) return;
+    const confirmMessage = `選択中の${selectedMediaIds.length}件を削除しますか？この操作は元に戻せません。`;
+
+    // React Native Web では Alert.alert の複数ボタンが発火しないため window.confirm を使う。
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(confirmMessage)) {
+        void executeDeleteSelected();
+      }
+      return;
+    }
+
+    Alert.alert('削除の確認', confirmMessage, [
+      { text: 'キャンセル', style: 'cancel' },
+      { text: '削除する', style: 'destructive', onPress: () => void executeDeleteSelected() },
+    ]);
   };
 
   if (booting) {
@@ -277,7 +334,7 @@ export default function App() {
               onPress={() => {
                 setSelectionMode((current) => !current);
                 setSelectedMediaIds([]);
-                setDownloadError(null);
+                setSelectionError(null);
               }}
               style={styles.textButton}
             >
@@ -366,8 +423,10 @@ export default function App() {
           selectedCount={selectedMediaIds.length}
           downloadableCount={downloadableMedia.length}
           downloading={downloading}
-          error={downloadError}
+          deleting={deleting}
+          error={selectionError}
           onDownload={() => void handleDownloadSelected()}
+          onDelete={handleDeleteSelected}
           onCancel={clearSelection}
         />
       )}

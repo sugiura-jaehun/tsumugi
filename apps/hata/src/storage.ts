@@ -148,6 +148,32 @@ export async function verifyObject(
   return { ContentLength: info.size };
 }
 
+const READONLY_FS_ERROR_CODES = new Set(['EROFS', 'EACCES', 'EPERM']);
+
+/**
+ * ストレージ上のファイルを削除する。
+ *
+ * - 存在しないファイルは冪等に無視する。
+ * - `DERIVED_STORAGE_ROOT` は hata から読み取り専用マウントされる運用を前提とするため、
+ *   読み取り専用ファイルシステム起因のエラー (`EROFS` / `EACCES` / `EPERM`) は失敗扱いにしない。
+ */
+export async function deleteObjectIfWritable(
+  key: string,
+  roots: StorageRoots = defaultRoots,
+): Promise<boolean> {
+  const filePath = resolveStoragePath(key, roots);
+  try {
+    await rm(filePath, { force: true });
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code && READONLY_FS_ERROR_CODES.has(code)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** 配信対象ファイルのメタデータと範囲読み込み対応ストリーム生成関数を返す。 */
 export async function openObject(key: string, roots: StorageRoots = defaultRoots) {
   const filePath = resolveStoragePath(key, roots);

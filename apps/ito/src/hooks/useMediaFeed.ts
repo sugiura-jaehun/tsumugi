@@ -35,6 +35,11 @@ export function useMediaFeed(token: string | null) {
     setNextCursor(null);
   }, []);
 
+  const removeMediaItems = useCallback((ids: string[]) => {
+    const idSet = new Set(ids);
+    setMedia((current) => current.filter((item) => !idSet.has(item.id)));
+  }, []);
+
   // 変換待ちのアイテムが 1 件以上ある間だけ、3 秒間隔で個別ステータスを再取得する。
   useEffect(() => {
     const pendingItems = media.filter((item) => item.status === 'processing');
@@ -69,5 +74,6 @@ export function useMediaFeed(token: string | null) {
     setLoading,
     loadMedia,
     resetMedia,
+    removeMediaItems,
   };
 }

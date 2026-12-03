@@ -175,6 +175,10 @@ export function fetchMediaItem(token: string, mediaId: string): Promise<MediaIte
   return request<MediaItem>(`/v1/media/${encodeURIComponent(mediaId)}`, {}, token);
 }
 
+export function deleteMedia(token: string, mediaId: string): Promise<void> {
+  return request<void>(`/v1/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' }, token);
+}
+
 export function fetchMe(token: string): Promise<UserProfile> {
   return request<UserProfile>('/v1/me', {}, token);
 }
