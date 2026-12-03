@@ -34,12 +34,26 @@ export function MediaCard({ item, isSelected, selectionActive, onToggleSelection
     };
   }, []);
 
+  // × ボタンや選択終了などで選択モードが閉じた際、スマホの擬似ホバー残留による丸表示も消す。
+  useEffect(() => {
+    if (!selectionActive) {
+      setHovered(false);
+    }
+  }, [selectionActive]);
+
   const thumbnailSource = item.thumbnailUri ?? item.playbackUrl ?? item.uri;
   const author = item.author?.name ?? item.authorName ?? 'あなた';
   const date = item.createdAt.slice(0, 10);
   const mediaLabel = item.kind === 'video' ? '動画' : '写真';
 
+  const supportsHover = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: hover)').matches;
+
   const showSelectionControl = () => {
+    // タッチ専用端末（スマホ）の擬似ホバーで選択丸が残るのを防ぐため、マウス等のホバー対応環境のみ反応させる。
+    if (!supportsHover()) return;
     if (hoverOutTimer.current) {
       clearTimeout(hoverOutTimer.current);
     }
