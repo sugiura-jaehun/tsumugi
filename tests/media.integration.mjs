@@ -96,7 +96,14 @@ const auth = await requestJson('/v1/auth/register', {
 const { accessToken: token, user } = auth;
 const sampleVideo = await readFile('/fixtures/video.mov');
 
-assert.equal((await fetch(`${API_BASE}/ready`)).status, 200);
+// weaver の初回ハートビート反映までわずかな時間差があるため、/ready が 200 になるまで待機する。
+let readyStatus = 0;
+for (let attempt = 0; attempt < 30; attempt += 1) {
+  readyStatus = (await fetch(`${API_BASE}/ready`)).status;
+  if (readyStatus === 200) break;
+  await sleep(500);
+}
+assert.equal(readyStatus, 200);
 
 const testCases = [
   { name: 'photo.png', contentType: 'image/png', live: false, broken: false },

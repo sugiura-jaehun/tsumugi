@@ -5,8 +5,10 @@ appId: com.tsumugi.ito
 - launchApp:
     clearState: true
 
-# 1. 認証画面の初期表示を確認
-- assertVisible: "つむぎ"
+# 1. 初回 JS バンドル読み込み完了と認証画面の初期表示を確認
+- extendedWaitUntil:
+    visible: "つむぎ"
+    timeout: 60000
 - assertVisible: "家族だけの思い出アルバム"
 
 # 2. 新規登録タブへ切り替え、最初の管理者ユーザーを作成

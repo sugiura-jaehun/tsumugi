@@ -154,7 +154,7 @@ jobs:
           path: apps/ito/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
-      - name: テスト用バックエンド（postgres / redis / hata）を起動
+      - name: テスト用バックエンドと Metro（JS バンドル配信）を起動
         run: |
           mkdir -p storage derived-storage
           docker compose -p tsumugi-android-e2e up -d --build postgres redis hata
@@ -162,6 +162,17 @@ jobs:
             if curl -sf http://localhost:3000/health >/dev/null; then break; fi
             sleep 2
           done
+          EXPO_NO_TELEMETRY=1 EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 \
+            nohup pnpm --filter @tsumugi/ito exec expo start --port 8081 --localhost >/tmp/metro.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8081/status | grep -q packager-status:running; then break; fi
+            sleep 2
+          done
+
+      - name: Maestro CLI をインストール
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Android エミュレータ上で APK をインストールし Maestro E2E を実行
         uses: reactivecircus/android-emulator-runner@v2
@@ -172,10 +183,9 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            curl -Ls "https://get.maestro.mobile.dev" | bash
-            export PATH="$PATH:$HOME/.maestro/bin"
+            adb reverse tcp:8081 tcp:8081
             adb install -r apps/ito/android/app/build/outputs/apk/debug/app-debug.apk
-            maestro test tests/e2e/android/smoke.yaml
+            "$HOME/.maestro/bin/maestro" test tests/e2e/android/smoke.yaml
 
       - name: テスト用バックエンドを片付け
         if: always()

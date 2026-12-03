@@ -17,7 +17,12 @@ const redis = new Redis(config.REDIS_URL, {
 // 接続断イベントで未処理例外にならないようエラーハンドラを登録する（失敗は checkRedis で扱う）。
 redis.on('error', () => {});
 
-export function checkRedis(): Promise<string> {
+export async function checkRedis(): Promise<string> {
+  // lazyConnect + enableOfflineQueue: false 環境では未接続時の初回 ping が即エラーになるため、
+  // 接続確立を待ってから ping を実行する。
+  if (redis.status === 'wait') {
+    await redis.connect();
+  }
   return redis.ping();
 }
 
