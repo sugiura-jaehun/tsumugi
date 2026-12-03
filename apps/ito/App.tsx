@@ -192,13 +192,14 @@ export default function App() {
   };
 
   const handleToggleMediaSelection = (id: string) => {
+    const nextIds = selectedMediaIds.includes(id)
+      ? selectedMediaIds.filter((selectedId) => selectedId !== id)
+      : [...selectedMediaIds, id];
+
     setSelectionError(null);
-    setSelectionMode(true);
-    setSelectedMediaIds((current) =>
-      current.includes(id)
-        ? current.filter((selectedId) => selectedId !== id)
-        : [...current, id],
-    );
+    setSelectedMediaIds(nextIds);
+    // 手動で全件のチェックを外して 0 件になったら選択モードも自動で終了する。
+    setSelectionMode(nextIds.length > 0);
   };
 
   const clearSelection = () => {
@@ -216,7 +217,7 @@ export default function App() {
       setDownloading(true);
       setSelectionError(null);
       const count = await downloadMedia(downloadableMedia);
-      setSelectedMediaIds([]);
+      clearSelection();
       Alert.alert('ダウンロード完了', `${count}件をダウンロードしました。`);
     } catch (error) {
       setSelectionError(

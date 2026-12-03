@@ -56,6 +56,9 @@ export function MediaCard({ item, isSelected, selectionActive, onToggleSelection
       return;
     }
     if (selectionActive) {
+      if (isSelected) {
+        setHovered(false);
+      }
       onToggleSelection(item.id);
     } else {
       setPreviewVisible(true);
@@ -150,6 +153,10 @@ export function MediaCard({ item, isSelected, selectionActive, onToggleSelection
             onHoverIn={showSelectionControl}
             onPress={(event) => {
               event.stopPropagation();
+              // スマホブラウザではタップ後に擬似ホバーが残るため、解除時はホバー状態も落とす。
+              if (isSelected) {
+                setHovered(false);
+              }
               onToggleSelection(item.id);
             }}
             style={[styles.selectionControl, isSelected && styles.selectionControlChecked]}
