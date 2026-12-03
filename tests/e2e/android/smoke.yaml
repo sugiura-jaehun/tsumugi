@@ -1,0 +1,48 @@
+# Android APK 向け E2E スモークテスト（Maestro）
+# Android エミュレータ上の com.tsumugi.ito に対し、起動・初回登録・招待表示・退出・再ログインを検証する。
+appId: com.tsumugi.ito
+---
+- launchApp:
+    clearState: true
+
+# 1. 認証画面の初期表示を確認
+- assertVisible: "つむぎ"
+- assertVisible: "家族だけの思い出アルバム"
+
+# 2. 新規登録タブへ切り替え、最初の管理者ユーザーを作成
+- tapOn: "新規登録"
+- tapOn: "表示名"
+- inputText: "Android管理者"
+- tapOn: "メールアドレス"
+- inputText: "android-e2e@example.invalid"
+- tapOn: "パスワード（8文字以上）"
+- inputText: "android-e2e-password"
+- hideKeyboard
+- tapOn: "家族をはじめる"
+
+# 3. ホーム画面への遷移と管理者向け「招待」機能を確認
+- extendedWaitUntil:
+    visible: "家族の思い出を、ひとつに。"
+    timeout: 20000
+- tapOn: "招待"
+- extendedWaitUntil:
+    visible: "家族への招待コード"
+    timeout: 10000
+- tapOn: "閉じる"
+
+# 4. ログアウト後に同じ認証情報で再ログインできることを確認
+- tapOn: "退出"
+- extendedWaitUntil:
+    visible: "家族だけの思い出アルバム"
+    timeout: 10000
+- tapOn: "メールアドレス"
+- inputText: "android-e2e@example.invalid"
+- tapOn: "パスワード（8文字以上）"
+- inputText: "android-e2e-password"
+- hideKeyboard
+- tapOn:
+    text: "ログイン"
+    index: 1
+- extendedWaitUntil:
+    visible: "家族の思い出を、ひとつに。"
+    timeout: 20000

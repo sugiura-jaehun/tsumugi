@@ -107,6 +107,11 @@ docker compose -p tsumugi-media-test -f compose.test.yml run --rm --build test
 sh tests/recovery.sh
 # 上記の専用テスト環境だけを削除（本来のstorageには触れない）
 docker compose -p tsumugi-media-test -f compose.test.yml down -v
+
+# ito 画面 E2E（PC Chrome + スマホ Android Chrome）
+docker compose -p tsumugi-web-e2e -f compose.e2e.yml up -d --build postgres redis hata weaver ito-web
+docker compose -p tsumugi-web-e2e -f compose.e2e.yml run --rm --build e2e
+docker compose -p tsumugi-web-e2e -f compose.e2e.yml down -v
 ```
 
 統合テストは独立したDockerボリュームを使い、JPEG/PNG/HEIC/動画/Live Photoのアップロード、原本保持、変換先分離、hata配信、失敗時の非公開を確認します。2台間のNFSマウントと実機での再生は配備先で確認してください。

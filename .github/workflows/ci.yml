@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: tsumugi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-unit:
+    name: 型チェック・hata 単体テスト・ビルド
+    runs-on: ubuntu-latest
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: pnpm をセットアップ
+        uses: pnpm/action-setup@v4
+
+      - name: Node.js 24 をセットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 依存関係をインストール
+        run: pnpm install --frozen-lockfile
+
+      - name: 全パッケージの型チェック
+        run: pnpm typecheck
+
+      - name: hata 単体テスト（1 ファイル 1 テストファイル）
+        run: pnpm test
+
+      - name: hata 本番ビルド確認
+        run: pnpm --filter @tsumugi/hata build
+
+  integration-and-recovery:
+    name: Docker 結合テスト・強制終了復旧テスト
+    runs-on: ubuntu-latest
+    needs: typecheck-and-unit
+    steps:
+      - name: tsumugi をチェックアウト
+        uses: actions/checkout@v4
+        with:
+          path: tsumugi
+
+      - name: weaver を隣接ディレクトリへチェックアウト
+        uses: actions/checkout@v4
+        with:
+          repository: sugiura-jaehun/weaver
+          path: weaver
+
+      - name: weaver テストイメージをビルド
+        run: docker build --target test -t tsumugi-weaver-media-test weaver
+
+      - name: 結合テスト環境を起動
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-media-test -f compose.test.yml up -d --build postgres redis hata weaver fixtures
+
+      - name: メディア変換・配信の結合テストを実行
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-media-test -f compose.test.yml run --rm --build test
+
+      - name: ワーカー強制終了（SIGKILL）からの復旧テストを実行
+        working-directory: tsumugi
+        run: sh tests/recovery.sh
+
+      - name: 結合テスト環境を片付け
+        if: always()
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-media-test -f compose.test.yml down -v
+
+  web-e2e:
+    name: ito Web E2E（PC Chrome + スマホ Android Chrome）
+    runs-on: ubuntu-latest
+    needs: typecheck-and-unit
+    steps:
+      - name: tsumugi をチェックアウト
+        uses: actions/checkout@v4
+        with:
+          path: tsumugi
+
+      - name: weaver を隣接ディレクトリへチェックアウト
+        uses: actions/checkout@v4
+        with:
+          repository: sugiura-jaehun/weaver
+          path: weaver
+
+      - name: Web E2E 環境を起動
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-web-e2e -f compose.e2e.yml up -d --build postgres redis hata weaver ito-web
+
+      - name: Playwright E2E（PC Chrome + スマホ Pixel 7 Chrome）を実行
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-web-e2e -f compose.e2e.yml run --rm --build e2e
+
+      - name: Web E2E 環境を片付け
+        if: always()
+        working-directory: tsumugi
+        run: docker compose -p tsumugi-web-e2e -f compose.e2e.yml down -v
+
+  android-apk-e2e:
+    name: Android APK ビルド & エミュレータ E2E（Linux）
+    runs-on: ubuntu-latest
+    needs: typecheck-and-unit
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: pnpm をセットアップ
+        uses: pnpm/action-setup@v4
+
+      - name: Node.js 24 をセットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Java 17 をセットアップ
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android エミュレータ向け KVM 権限を有効化
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: 依存関係をインストール
+        run: pnpm install --frozen-lockfile
+
+      - name: Android ネイティブプロジェクトを生成（EXPO_PUBLIC_API_URL=http://10.0.2.2:3000）
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          EXPO_PUBLIC_API_URL: http://10.0.2.2:3000
+        run: pnpm --filter @tsumugi/ito exec expo prebuild --platform android --non-interactive
+
+      - name: Android Debug APK をビルド
+        working-directory: apps/ito/android
+        env:
+          EXPO_PUBLIC_API_URL: http://10.0.2.2:3000
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: ビルド済み APK をアーティファクト保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: ito-android-debug-apk
+          path: apps/ito/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+      - name: テスト用バックエンド（postgres / redis / hata）を起動
+        run: |
+          mkdir -p storage derived-storage
+          docker compose -p tsumugi-android-e2e up -d --build postgres redis hata
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/health >/dev/null; then break; fi
+            sleep 2
+          done
+
+      - name: Android エミュレータ上で APK をインストールし Maestro E2E を実行
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            curl -Ls "https://get.maestro.mobile.dev" | bash
+            export PATH="$PATH:$HOME/.maestro/bin"
+            adb install -r apps/ito/android/app/build/outputs/apk/debug/app-debug.apk
+            maestro test tests/e2e/android/smoke.yaml
+
+      - name: テスト用バックエンドを片付け
+        if: always()
+        run: docker compose -p tsumugi-android-e2e down -v

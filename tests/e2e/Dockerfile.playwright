@@ -1,0 +1,8 @@
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+
+WORKDIR /e2e
+# ベースイメージ同梱の Chromium とバージョンを揃え、追加ブラウザダウンロードを不要にする。
+RUN npm init -y >/dev/null 2>&1 && npm install --no-save playwright@1.52.0
+COPY tests/e2e/web.e2e.mjs ./web.e2e.mjs
+
+CMD ["node", "--test", "/e2e/web.e2e.mjs"]
