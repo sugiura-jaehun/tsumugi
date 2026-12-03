@@ -22,7 +22,11 @@ const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: true });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, {
+    origin: true,
+    // @fastify/cors v11 の既定は GET/HEAD/POST のみのため、アップロード PUT と編集 PATCH を明示許可する。
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
   await app.register(jwt, { secret: config.JWT_SECRET });
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES } });
 
