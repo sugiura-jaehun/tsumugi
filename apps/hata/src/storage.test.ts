@@ -15,7 +15,7 @@ import {
 
 const TEST_SECRET = 'unit-test-secret-with-sufficient-length';
 
-describe('storage utilities', () => {
+describe('ストレージ管理・署名 URL（storage）', () => {
   const roots: StorageRoots = {
     originalRoot: '/tmp/tsumugi-test-original',
     derivedRoot: '/tmp/tsumugi-test-derived',

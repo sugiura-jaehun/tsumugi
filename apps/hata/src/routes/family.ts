@@ -19,7 +19,7 @@ const createInviteSchema = z.object({
   expiresInHours: z.number().int().min(1).max(168).default(24),
 });
 
-type FamilyMemberRow = {
+export type FamilyMemberRow = {
   id: string;
   display_name: string;
   email: string;
@@ -27,20 +27,86 @@ type FamilyMemberRow = {
   created_at: Date;
 };
 
+export type FamilyRepository = {
+  listMembers: (familyId: string) => Promise<FamilyMemberRow[]>;
+  existsInFamily: (memberId: string, familyId: string) => Promise<boolean>;
+  isEmailTakenByOther: (email: string, excludeMemberId: string) => Promise<boolean>;
+  updateMemberCredentials: (
+    memberId: string,
+    values: { email?: string; passwordHash?: string },
+  ) => Promise<void>;
+  createInvite: (input: {
+    id: string;
+    familyId: string;
+    codeHash: string;
+    expiresInHours: number;
+    createdBy: string;
+  }) => Promise<void>;
+};
+
+const defaultRepository: FamilyRepository = {
+  async listMembers(familyId) {
+    return sql<FamilyMemberRow[]>`
+      SELECT id, display_name, email, role, created_at
+      FROM users
+      WHERE family_id = ${familyId}
+      ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at ASC
+    `;
+  },
+
+  async existsInFamily(memberId, familyId) {
+    const [member] = await sql<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${memberId} AND family_id = ${familyId}
+    `;
+    return Boolean(member);
+  },
+
+  async isEmailTakenByOther(email, excludeMemberId) {
+    const [existing] = await sql<{ id: string }[]>`
+      SELECT id FROM users WHERE email = ${email} AND id <> ${excludeMemberId}
+    `;
+    return Boolean(existing);
+  },
+
+  async updateMemberCredentials(memberId, { email, passwordHash }) {
+    if (email && passwordHash) {
+      await sql`
+        UPDATE users SET email = ${email}, password_hash = ${passwordHash}
+        WHERE id = ${memberId}
+      `;
+    } else if (email) {
+      await sql`UPDATE users SET email = ${email} WHERE id = ${memberId}`;
+    } else if (passwordHash) {
+      await sql`UPDATE users SET password_hash = ${passwordHash} WHERE id = ${memberId}`;
+    }
+  },
+
+  async createInvite({ id, familyId, codeHash, expiresInHours, createdBy }) {
+    await sql`
+      INSERT INTO invites (id, family_id, code_hash, expires_at, created_by)
+      VALUES (
+        ${id},
+        ${familyId},
+        ${codeHash},
+        now() + (${expiresInHours} * interval '1 hour'),
+        ${createdBy}
+      )
+    `;
+  },
+};
+
 /**
  * 家族管理者（owner）向けのメンバー管理・招待コード発行ルートを登録する。
  */
-export function registerFamilyRoutes(app: FastifyInstance): void {
+export function registerFamilyRoutes(
+  app: FastifyInstance,
+  repo: FamilyRepository = defaultRepository,
+): void {
   app.get(
     '/v1/family/members',
     { preHandler: requireOwner('家族一覧を表示できるのは管理者のみです。') },
     async (request) => {
-      const rows = await sql<FamilyMemberRow[]>`
-        SELECT id, display_name, email, role, created_at
-        FROM users
-        WHERE family_id = ${request.user.familyId}
-        ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at ASC
-      `;
+      const rows = await repo.listMembers(request.user.familyId);
 
       const members: FamilyMember[] = rows.map((row) => ({
         id: row.id,
@@ -60,36 +126,16 @@ export function registerFamilyRoutes(app: FastifyInstance): void {
       const { id } = memberIdParamsSchema.parse(request.params);
       const body = memberUpdateSchema.parse(request.body);
 
-      const [member] = await sql<{ id: string }[]>`
-        SELECT id
-        FROM users
-        WHERE id = ${id} AND family_id = ${request.user.familyId}
-      `;
-      if (!member) {
+      if (!(await repo.existsInFamily(id, request.user.familyId))) {
         return reply.code(404).send({ message: '家族メンバーが見つかりません。' });
       }
 
-      if (body.email) {
-        const [existing] = await sql<{ id: string }[]>`
-          SELECT id FROM users WHERE email = ${body.email} AND id <> ${id}
-        `;
-        if (existing) {
-          return reply.code(409).send({ message: 'このメールアドレスはすでに使われています。' });
-        }
+      if (body.email && (await repo.isEmailTakenByOther(body.email, id))) {
+        return reply.code(409).send({ message: 'このメールアドレスはすでに使われています。' });
       }
 
       const passwordHash = body.password ? await hashPassword(body.password) : undefined;
-      if (body.email && passwordHash) {
-        await sql`
-          UPDATE users SET email = ${body.email}, password_hash = ${passwordHash}
-          WHERE id = ${id}
-        `;
-      } else if (body.email) {
-        await sql`UPDATE users SET email = ${body.email} WHERE id = ${id}`;
-      } else if (passwordHash) {
-        await sql`UPDATE users SET password_hash = ${passwordHash} WHERE id = ${id}`;
-      }
-
+      await repo.updateMemberCredentials(id, { email: body.email, passwordHash });
       return reply.code(204).send();
     },
   );
@@ -101,16 +147,13 @@ export function registerFamilyRoutes(app: FastifyInstance): void {
       const { expiresInHours } = createInviteSchema.parse(request.body ?? {});
       const code = newInviteCode();
 
-      await sql`
-        INSERT INTO invites (id, family_id, code_hash, expires_at, created_by)
-        VALUES (
-          ${newId()},
-          ${request.user.familyId},
-          ${hashInviteCode(code)},
-          now() + (${expiresInHours} * interval '1 hour'),
-          ${request.user.sub}
-        )
-      `;
+      await repo.createInvite({
+        id: newId(),
+        familyId: request.user.familyId,
+        codeHash: hashInviteCode(code),
+        expiresInHours,
+        createdBy: request.user.sub,
+      });
 
       const response: InviteResponse = { code, expiresInHours };
       return reply.code(201).send(response);

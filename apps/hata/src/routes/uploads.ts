@@ -32,11 +32,102 @@ const initiateUploadSchema = z
 /**
  * 元のファイル名から安全な拡張子部分（英数字とドットのみ）を取り出す。
  */
-function extractSafeExtension(fileName: string | undefined, fallback: string): string {
+export function extractSafeExtension(fileName: string | undefined, fallback: string): string {
   if (!fileName || !fileName.includes('.')) return fallback;
   const sanitized = fileName.slice(fileName.lastIndexOf('.')).replace(/[^.a-zA-Z0-9]/g, '');
   return sanitized || fallback;
 }
+
+export type UploadingMediaRecord = {
+  id: string;
+  kind: 'image' | 'video';
+  original_key: string;
+  byte_size: number;
+  paired_video_key: string | null;
+  paired_video_byte_size: number | null;
+};
+
+export type UploadRouteDeps = {
+  insertUploadingMedia: (record: {
+    id: string;
+    familyId: string;
+    authorId: string;
+    kind: 'image' | 'video';
+    caption: string | null;
+    originalKey: string;
+    contentType: string;
+    byteSize: number;
+    pairedVideoKey: string | null;
+    pairedVideoContentType: string | null;
+    pairedVideoByteSize: number | null;
+  }) => Promise<void>;
+  findUploadingMedia: (
+    id: string,
+    familyId: string,
+    authorId: string,
+  ) => Promise<UploadingMediaRecord | undefined>;
+  markProcessing: (id: string) => Promise<void>;
+  storeObject: (key: string, body: Readable, expectedSize: number) => Promise<void>;
+  verifyObject: (key: string) => Promise<{ ContentLength: number }>;
+};
+
+const defaultDeps: UploadRouteDeps = {
+  async insertUploadingMedia(record) {
+    await sql`
+      INSERT INTO media (
+        id, family_id, author_id, kind, status, caption,
+        original_key, mime_type, byte_size,
+        paired_video_key, paired_video_mime_type, paired_video_byte_size
+      )
+      VALUES (
+        ${record.id}, ${record.familyId}, ${record.authorId}, ${record.kind}, 'uploading',
+        ${record.caption}, ${record.originalKey}, ${record.contentType}, ${record.byteSize},
+        ${record.pairedVideoKey}, ${record.pairedVideoContentType}, ${record.pairedVideoByteSize}
+      )
+    `;
+  },
+
+  async findUploadingMedia(id, familyId, authorId) {
+    const [row] = await sql<{
+      id: string;
+      kind: 'image' | 'video';
+      original_key: string;
+      byte_size: string;
+      paired_video_key: string | null;
+      paired_video_byte_size: string | null;
+    }[]>`
+      SELECT id, kind, original_key, byte_size, paired_video_key, paired_video_byte_size
+      FROM media
+      WHERE id = ${id}
+        AND family_id = ${familyId}
+        AND author_id = ${authorId}
+        AND status = 'uploading'
+    `;
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      kind: row.kind,
+      original_key: row.original_key,
+      byte_size: Number(row.byte_size),
+      paired_video_key: row.paired_video_key,
+      paired_video_byte_size: row.paired_video_byte_size ? Number(row.paired_video_byte_size) : null,
+    };
+  },
+
+  async markProcessing(id) {
+    await sql`
+      UPDATE media
+      SET status = 'processing',
+          conversion_attempts = 0,
+          conversion_next_at = now(),
+          updated_at = now()
+      WHERE id = ${id} AND status = 'uploading'
+    `;
+  },
+
+  storeObject: (key, body, expectedSize) => storeObject(key, body, expectedSize),
+  verifyObject: (key) => verifyObject(key),
+};
 
 /**
  * 3 段階アップロード（メタデータ登録 → バイナリ PUT → 完了確定）ルートを登録する。
@@ -44,7 +135,12 @@ function extractSafeExtension(fileName: string | undefined, fallback: string): s
  * 完了確定時にファイルサイズ整合性を検証したうえで status を `processing` に遷移させ、
  * PostgreSQL 上の永続ジョブとして weaver の変換対象に載せる。
  */
-export function registerUploadRoutes(app: FastifyInstance): void {
+export function registerUploadRoutes(
+  app: FastifyInstance,
+  overrides: Partial<UploadRouteDeps> = {},
+): void {
+  const deps: UploadRouteDeps = { ...defaultDeps, ...overrides };
+
   app.post('/v1/uploads', { preHandler: requireUser }, async (request, reply) => {
     const body = initiateUploadSchema.parse(request.body);
     const id = randomUUID();
@@ -58,18 +154,19 @@ export function registerUploadRoutes(app: FastifyInstance): void {
       ? `${request.user.familyId}/live/${id}${pairedExtension}`
       : null;
 
-    await sql`
-      INSERT INTO media (
-        id, family_id, author_id, kind, status, caption,
-        original_key, mime_type, byte_size,
-        paired_video_key, paired_video_mime_type, paired_video_byte_size
-      )
-      VALUES (
-        ${id}, ${request.user.familyId}, ${request.user.sub}, ${kind}, 'uploading',
-        ${body.caption ?? null}, ${originalKey}, ${body.contentType}, ${body.byteSize},
-        ${pairedVideoKey}, ${body.pairedVideo?.contentType ?? null}, ${body.pairedVideo?.byteSize ?? null}
-      )
-    `;
+    await deps.insertUploadingMedia({
+      id,
+      familyId: request.user.familyId,
+      authorId: request.user.sub,
+      kind,
+      caption: body.caption ?? null,
+      originalKey,
+      contentType: body.contentType,
+      byteSize: body.byteSize,
+      pairedVideoKey,
+      pairedVideoContentType: body.pairedVideo?.contentType ?? null,
+      pairedVideoByteSize: body.pairedVideo?.byteSize ?? null,
+    });
 
     const response: InitiateUploadResponse = {
       mediaId: id,
@@ -81,79 +178,48 @@ export function registerUploadRoutes(app: FastifyInstance): void {
 
   app.put('/v1/uploads/:id/content', { preHandler: requireUser }, async (request, reply) => {
     const { id } = mediaIdParamsSchema.parse(request.params);
-    const [media] = await sql<{ original_key: string; byte_size: string }[]>`
-      SELECT original_key, byte_size
-      FROM media
-      WHERE id = ${id}
-        AND family_id = ${request.user.familyId}
-        AND author_id = ${request.user.sub}
-        AND status = 'uploading'
-    `;
+    const media = await deps.findUploadingMedia(id, request.user.familyId, request.user.sub);
     if (!media) {
       return reply.code(404).send({ message: 'アップロード待ちのメディアが見つかりません。' });
     }
 
-    await storeObject(media.original_key, request.body as Readable, Number(media.byte_size));
+    await deps.storeObject(media.original_key, request.body as Readable, media.byte_size);
     return reply.code(204).send();
   });
 
   app.put('/v1/uploads/:id/paired-content', { preHandler: requireUser }, async (request, reply) => {
     const { id } = mediaIdParamsSchema.parse(request.params);
-    const [media] = await sql<{
-      paired_video_key: string | null;
-      paired_video_byte_size: string | null;
-    }[]>`
-      SELECT paired_video_key, paired_video_byte_size
-      FROM media
-      WHERE id = ${id}
-        AND family_id = ${request.user.familyId}
-        AND author_id = ${request.user.sub}
-        AND status = 'uploading'
-    `;
+    const media = await deps.findUploadingMedia(id, request.user.familyId, request.user.sub);
     if (!media?.paired_video_key || !media.paired_video_byte_size) {
       return reply.code(404).send({ message: 'アップロード待ちのLive Photoが見つかりません。' });
     }
 
-    await storeObject(
+    await deps.storeObject(
       media.paired_video_key,
       request.body as Readable,
-      Number(media.paired_video_byte_size),
+      media.paired_video_byte_size,
     );
     return reply.code(204).send();
   });
 
   app.post('/v1/uploads/:id/complete', { preHandler: requireUser }, async (request, reply) => {
     const { id } = mediaIdParamsSchema.parse(request.params);
-    const [media] = await sql<{
-      id: string;
-      kind: 'image' | 'video';
-      original_key: string;
-      byte_size: string;
-      paired_video_key: string | null;
-      paired_video_byte_size: string | null;
-    }[]>`
-      SELECT id, kind, original_key, byte_size, paired_video_key, paired_video_byte_size
-      FROM media
-      WHERE id = ${id}
-        AND family_id = ${request.user.familyId}
-        AND author_id = ${request.user.sub}
-        AND status = 'uploading'
-    `;
+    const media = await deps.findUploadingMedia(id, request.user.familyId, request.user.sub);
     if (!media) {
       return reply.code(404).send({ message: 'アップロード待ちのメディアが見つかりません。' });
     }
 
     try {
-      const original = await verifyObject(media.original_key);
-      if (original.ContentLength !== Number(media.byte_size)) {
+      const original = await deps.verifyObject(media.original_key);
+      if (original.ContentLength !== media.byte_size) {
         return reply
           .code(409)
           .send({ message: 'アップロードされたファイルサイズが一致しません。' });
       }
 
       if (media.paired_video_key) {
-        const pairedVideo = await verifyObject(media.paired_video_key);
-        if (pairedVideo.ContentLength !== Number(media.paired_video_byte_size)) {
+        const pairedVideo = await deps.verifyObject(media.paired_video_key);
+        if (pairedVideo.ContentLength !== media.paired_video_byte_size) {
           return reply.code(409).send({ message: 'Live Photoの動画サイズが一致しません。' });
         }
       }
@@ -163,14 +229,7 @@ export function registerUploadRoutes(app: FastifyInstance): void {
         .send({ message: 'ストレージへのアップロード完了を確認できません。' });
     }
 
-    await sql`
-      UPDATE media
-      SET status = 'processing',
-          conversion_attempts = 0,
-          conversion_next_at = now(),
-          updated_at = now()
-      WHERE id = ${id} AND status = 'uploading'
-    `;
+    await deps.markProcessing(id);
     return reply.code(204).send();
   });
 }

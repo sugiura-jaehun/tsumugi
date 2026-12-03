@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseByteRange } from './range.js';
 
-describe('parseByteRange', () => {
+describe('HTTP Byte Range 解析（range）', () => {
   it('Range 未指定や If-Range 併用時は全体配信 (full) を返す', () => {
     assert.deepEqual(parseByteRange(undefined, 100), { kind: 'full' });
     assert.deepEqual(parseByteRange('bytes=0-9', 100, true), { kind: 'full' });

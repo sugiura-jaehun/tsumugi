@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import jwt from '@fastify/jwt';
+import Fastify from 'fastify';
+import { newId } from '../auth.js';
+import { registerErrorHandler } from '../errors.js';
+import {
+  extractSafeExtension,
+  registerUploadRoutes,
+  type UploadingMediaRecord,
+} from './uploads.js';
+
+describe('アップロード API（routes/uploads）', () => {
+  it('ファイル名から危険な文字を除いた安全な拡張子だけを抽出する', () => {
+    assert.equal(extractSafeExtension('IMG_0001.HEIC', ''), '.HEIC');
+    assert.equal(extractSafeExtension('weird../name.jp$g', ''), '.jpg');
+    assert.equal(extractSafeExtension('no-extension', '.mov'), '.mov');
+  });
+
+  async function createUploadTestApp() {
+    const familyId = newId();
+    const authorId = newId();
+    const records = new Map<
+      string,
+      UploadingMediaRecord & { familyId: string; authorId: string; status: string }
+    >();
+    const storedSizes = new Map<string, number>();
+
+    const app = Fastify({ logger: false });
+    await app.register(jwt, { secret: 'uploads-route-unit-test-secret-value' });
+    app.addContentTypeParser(/^(image|video)\//, (_request, stream, done) => done(null, stream));
+    registerErrorHandler(app);
+
+    registerUploadRoutes(app, {
+      async insertUploadingMedia(record) {
+        records.set(record.id, {
+          id: record.id,
+          familyId: record.familyId,
+          authorId: record.authorId,
+          kind: record.kind,
+          original_key: record.originalKey,
+          byte_size: record.byteSize,
+          paired_video_key: record.pairedVideoKey,
+          paired_video_byte_size: record.pairedVideoByteSize,
+          status: 'uploading',
+        });
+      },
+      async findUploadingMedia(id, targetFamilyId, targetAuthorId) {
+        const rec = records.get(id);
+        if (
+          !rec ||
+          rec.familyId !== targetFamilyId ||
+          rec.authorId !== targetAuthorId ||
+          rec.status !== 'uploading'
+        ) {
+          return undefined;
+        }
+        return rec;
+      },
+      async markProcessing(id) {
+        const rec = records.get(id);
+        if (rec) rec.status = 'processing';
+      },
+      async storeObject(key, body) {
+        let total = 0;
+        for await (const chunk of body) {
+          total += (chunk as Buffer).length;
+        }
+        storedSizes.set(key, total);
+      },
+      async verifyObject(key) {
+        const size = storedSizes.get(key);
+        if (size === undefined) throw new Error('ENOENT');
+        return { ContentLength: size };
+      },
+    });
+
+    const token = app.jwt.sign({ sub: authorId, familyId, role: 'member' });
+    return { app, token, records, storedSizes };
+  }
+
+  it('Live Photo の 3 段階アップロード（開始 → 静止画 PUT → ペア動画 PUT → 完了）で processing へ遷移する', async () => {
+    const { app, token, records } = await createUploadTestApp();
+    try {
+      const photoBytes = Buffer.from('jpeg-binary');
+      const liveBytes = Buffer.from('quicktime-binary');
+
+      const started = await app.inject({
+        method: 'POST',
+        url: '/v1/uploads',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          fileName: 'IMG_1001.HEIC',
+          contentType: 'image/heic',
+          byteSize: photoBytes.length,
+          pairedVideo: {
+            fileName: 'IMG_1001.MOV',
+            contentType: 'video/quicktime',
+            byteSize: liveBytes.length,
+          },
+        },
+      });
+      assert.equal(started.statusCode, 201);
+      const { mediaId, pairedVideoUploadUrl } = started.json();
+      assert.ok(pairedVideoUploadUrl);
+
+      const putPhoto = await app.inject({
+        method: 'PUT',
+        url: `/v1/uploads/${mediaId}/content`,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'image/heic' },
+        payload: photoBytes,
+      });
+      assert.equal(putPhoto.statusCode, 204);
+
+      const putPaired = await app.inject({
+        method: 'PUT',
+        url: `/v1/uploads/${mediaId}/paired-content`,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'video/quicktime' },
+        payload: liveBytes,
+      });
+      assert.equal(putPaired.statusCode, 204);
+
+      const completed = await app.inject({
+        method: 'POST',
+        url: `/v1/uploads/${mediaId}/complete`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(completed.statusCode, 204);
+      assert.equal(records.get(mediaId)?.status, 'processing');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('動画に pairedVideo を指定したリクエストは 400 で拒否する', async () => {
+    const { app, token } = await createUploadTestApp();
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/uploads',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          fileName: 'clip.mp4',
+          contentType: 'video/mp4',
+          byteSize: 100,
+          pairedVideo: { fileName: 'pair.mov', contentType: 'video/quicktime', byteSize: 50 },
+        },
+      });
+      assert.equal(response.statusCode, 400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('ファイル未送信やサイズ不一致の complete は 409 を返し processing に進めない', async () => {
+    const { app, token, records, storedSizes } = await createUploadTestApp();
+    try {
+      const started = await app.inject({
+        method: 'POST',
+        url: '/v1/uploads',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { fileName: 'photo.jpg', contentType: 'image/jpeg', byteSize: 100 },
+      });
+      const { mediaId } = started.json();
+
+      // 未送信で complete -> 409
+      const missing = await app.inject({
+        method: 'POST',
+        url: `/v1/uploads/${mediaId}/complete`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(missing.statusCode, 409);
+
+      // サイズ不一致で complete -> 409
+      storedSizes.set(records.get(mediaId)!.original_key, 50);
+      const mismatch = await app.inject({
+        method: 'POST',
+        url: `/v1/uploads/${mediaId}/complete`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(mismatch.statusCode, 409);
+      assert.equal(records.get(mediaId)?.status, 'uploading');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('存在しないメディア ID への PUT / complete は 404 を返す', async () => {
+    const { app, token } = await createUploadTestApp();
+    try {
+      const unknownId = newId();
+      const response = await app.inject({
+        method: 'POST',
+        url: `/v1/uploads/${unknownId}/complete`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.statusCode, 404);
+    } finally {
+      await app.close();
+    }
+  });
+});

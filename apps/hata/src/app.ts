@@ -15,16 +15,22 @@ import { registerUploadRoutes } from './routes/uploads.js';
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
+export type BuildAppOptions = {
+  logger?: boolean;
+  registerShutdownHook?: boolean;
+};
+
 /**
  * Fastify アプリケーションインスタンスを構築し、全プラグインとドメインルートを登録する。
  * 起動処理（server.ts）と分離することで、ルーティング構成の見通しとテスト容易性を高める。
  */
-export async function buildApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: true });
+export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
+  const { logger = true, registerShutdownHook = true } = options;
+  const app = Fastify({ logger });
 
   await app.register(cors, {
     origin: true,
-    // @fastify/cors v11 の既定は GET/HEAD/POST のみのため、アップロード PUT と編集 PATCH を明示許可する。
+    // @fastify/cors v11 の既定は GET/HEAD/POST のみのため、アップロード PUT と編集 PATCH・削除 DELETE を明示許可する。
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
   await app.register(jwt, { secret: config.JWT_SECRET });
@@ -41,10 +47,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   registerUploadRoutes(app);
   registerMediaRoutes(app);
 
-  app.addHook('onClose', async () => {
-    await closeQueue();
-    await sql.end();
-  });
+  if (registerShutdownHook) {
+    app.addHook('onClose', async () => {
+      await closeQueue();
+      await sql.end();
+    });
+  }
 
   return app;
 }

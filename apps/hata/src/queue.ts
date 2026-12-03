@@ -8,6 +8,7 @@ import { config } from './config.js';
  * `/ready` で即座に検知できるよう短タイムアウトのヘルスチェックを提供する。
  */
 const redis = new Redis(config.REDIS_URL, {
+  lazyConnect: true,
   maxRetriesPerRequest: 1,
   commandTimeout: 2000,
   enableOfflineQueue: false,

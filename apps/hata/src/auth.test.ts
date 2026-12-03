@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { hashInviteCode, hashPassword, newInviteCode, verifyPassword } from './auth.js';
 
-describe('auth utilities', () => {
+describe('認証・暗号ユーティリティ（auth）', () => {
   it('パスワードのハッシュ化と検証が正しく動作する', async () => {
     const hash = await hashPassword('correct-horse-battery');
 
