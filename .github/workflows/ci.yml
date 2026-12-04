@@ -187,6 +187,15 @@ jobs:
             adb install -r apps/ito/android/app/build/outputs/apk/debug/app-debug.apk
             "$HOME/.maestro/bin/maestro" test tests/e2e/android/smoke.yaml
 
+      - name: 失敗時の Maestro デバッグ情報を保存
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-debug-artifacts
+          path: ~/.maestro/tests
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: テスト用バックエンドを片付け
         if: always()
         run: docker compose -p tsumugi-android-e2e down -v
