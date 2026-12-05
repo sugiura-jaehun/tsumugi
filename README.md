@@ -36,7 +36,7 @@ tsumugi/
 3. `docker compose up --build` を実行します。
 4. Expo Goまたは開発ビルドでMetroのQRコードを開きます。最初の登録者が家族の管理者になります。
 
-APIのヘルスチェックは `http://localhost:3000/health` です。ローカルでは原本を `./storage`、変換済みを `./derived-storage` に保存します。
+APIのヘルスチェックは `http://localhost:3000/health`、Swagger UI（OpenAPI 3.1）は `http://localhost:3000/docs`（JSON は `/docs/json`）です。ローカルでは原本を `./storage`、変換済みを `./derived-storage` に保存します。
 
 ## Mac weaver + Debian 13 hata
 

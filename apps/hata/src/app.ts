@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { config } from './config.js';
 import { sql } from './db/client.js';
 import { registerErrorHandler } from './errors.js';
+import { registerOpenApi } from './openapi.js';
 import { closeQueue } from './queue.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerFamilyRoutes } from './routes/family.js';
@@ -40,6 +41,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.addContentTypeParser(/^(image|video)\//, (_request, stream, done) => done(null, stream));
 
   registerErrorHandler(app);
+  await registerOpenApi(app);
   registerHealthRoutes(app);
   registerFileRoutes(app);
   registerAuthRoutes(app);
