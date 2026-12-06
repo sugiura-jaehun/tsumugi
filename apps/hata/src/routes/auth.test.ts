@@ -5,10 +5,11 @@ import Fastify from 'fastify';
 import type { UserRole } from '@tsumugi/contracts';
 import { newId } from '../auth.js';
 import { AppError, registerErrorHandler } from '../errors.js';
+import { createMemoryRateLimiter } from '../rateLimit.js';
 import { registerAuthRoutes, type AuthRepository, type AuthUserRecord } from './auth.js';
 
 describe('認証 API（routes/auth）', () => {
-  async function createAuthTestApp() {
+  async function createAuthTestApp(maxAttempts = 10) {
     const users = new Map<string, AuthUserRecord & { email: string }>();
     const validInvites = new Map<string, string>(); // code -> familyId
 
@@ -72,7 +73,7 @@ describe('認証 API（routes/auth）', () => {
     const app = Fastify({ logger: false });
     await app.register(jwt, { secret: 'auth-route-unit-test-secret-value' });
     registerErrorHandler(app);
-    registerAuthRoutes(app, repo);
+    registerAuthRoutes(app, repo, createMemoryRateLimiter({ maxAttempts, windowMs: 60_000 }));
     return { app, users, validInvites };
   }
 
@@ -230,6 +231,30 @@ describe('認証 API（routes/auth）', () => {
         headers: { authorization: `Bearer ${accessToken}` },
       });
       assert.equal(deleted.statusCode, 401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('ログインの連続試行が上限を超えると 429 Too Many Requests で抑止される', async () => {
+    const { app } = await createAuthTestApp(2);
+    try {
+      for (let i = 0; i < 2; i += 1) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/v1/auth/login',
+          payload: { email: 'nobody@example.com', password: 'wrong-password' },
+        });
+        assert.equal(res.statusCode, 401);
+      }
+
+      const throttled = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/login',
+        payload: { email: 'nobody@example.com', password: 'wrong-password' },
+      });
+      assert.equal(throttled.statusCode, 429);
+      assert.ok(throttled.headers['retry-after']);
     } finally {
       await app.close();
     }

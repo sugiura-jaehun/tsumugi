@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import {
+  checkStorage,
   createDownloadToken,
   deleteObjectIfWritable,
   readDownloadToken,
@@ -77,6 +78,14 @@ describe('ストレージ管理・署名 URL（storage）', () => {
     assert.throws(() =>
       readDownloadToken(tampered, { now: issuedAt + 1_000, secret: TEST_SECRET, roots }),
     );
+
+    // 原本カテゴリ (original / live) への署名発行を拒否し、EXIF 付きの生ファイル露出を防ぐ
+    assert.throws(() =>
+      createDownloadToken('family-1/original/photo.heic', { secret: TEST_SECRET, roots }),
+    );
+    assert.throws(() =>
+      createDownloadToken('family-1/live/photo.mov', { secret: TEST_SECRET, roots }),
+    );
   });
 
   it('storeObject は予定サイズ一致時のみ配置し、超過・不足時は一時ファイルを残さない', async () => {
@@ -130,6 +139,12 @@ describe('ストレージ管理・署名 URL（storage）', () => {
       assert.equal(await deleteObjectIfWritable('family-1/original/sample.jpg', tempRoots), true);
       assert.equal(await deleteObjectIfWritable('family-1/original/missing.jpg', tempRoots), true);
       assert.deepEqual(await readdir(join(tempRoots.originalRoot, 'family-1/original')), []);
+
+      // checkStorage が両ディレクトリを確認し、プローブ用一時ファイルを残さないこと
+      await mkdir(tempRoots.derivedRoot, { recursive: true });
+      await checkStorage(tempRoots);
+      const rootEntries = await readdir(tempRoots.originalRoot);
+      assert.equal(rootEntries.some((entry) => entry.startsWith('.hata-health-')), false);
     } finally {
       await rm(tempBase, { recursive: true, force: true });
     }

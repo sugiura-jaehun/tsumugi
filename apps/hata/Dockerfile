@@ -22,6 +22,8 @@ ENV NODE_ENV=production
 COPY --from=build /runtime/package.json ./package.json
 COPY --from=build /runtime/node_modules ./node_modules
 COPY --from=build /app/apps/hata/dist ./dist
-COPY tests ./tests
 EXPOSE 3000
 CMD ["sh", "-c", "node dist/db/migrate.js && exec node dist/server.js"]
+
+FROM production AS test-runner
+COPY tests ./tests

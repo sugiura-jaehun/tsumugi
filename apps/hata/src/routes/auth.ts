@@ -1,9 +1,20 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AuthResponse, UserProfile, UserRole } from '@tsumugi/contracts';
-import { hashInviteCode, hashPassword, newId, requireUser, verifyPassword } from '../auth.js';
+import {
+  hashInviteCode,
+  hashPassword,
+  newId,
+  requireUser,
+  verifyPasswordConstantTime,
+} from '../auth.js';
 import { sql } from '../db/client.js';
 import { AppError } from '../errors.js';
+import {
+  defaultAuthRateLimiter,
+  requireRateLimit,
+  type RateLimiter,
+} from '../rateLimit.js';
 
 // 初回ユーザー登録時の「最初の 1 人だけを家族管理者にする」判定を直列化するアドバイザリロックキー。
 const INITIAL_REGISTRATION_LOCK_KEY = 710924;
@@ -144,6 +155,7 @@ const defaultRepository: AuthRepository = {
 export function registerAuthRoutes(
   app: FastifyInstance,
   repo: AuthRepository = defaultRepository,
+  rateLimiter: RateLimiter = defaultAuthRateLimiter,
 ): void {
   function issueToken(user: { id: string; familyId: string; role: UserRole }): string {
     return app.jwt.sign(
@@ -152,47 +164,56 @@ export function registerAuthRoutes(
     );
   }
 
-  app.post('/v1/auth/register', async (request, reply) => {
-    const body = registerSchema.parse(request.body);
-    const passwordHash = await hashPassword(body.password);
-    const displayName = body.displayName ?? body.email.split('@')[0];
+  app.post(
+    '/v1/auth/register',
+    { preHandler: requireRateLimit('register', rateLimiter) },
+    async (request, reply) => {
+      const body = registerSchema.parse(request.body);
+      const passwordHash = await hashPassword(body.password);
+      const displayName = body.displayName ?? body.email.split('@')[0];
 
-    const created = await repo.registerUser({
-      email: body.email,
-      displayName,
-      passwordHash,
-      inviteCode: body.inviteCode,
-    });
+      const created = await repo.registerUser({
+        email: body.email,
+        displayName,
+        passwordHash,
+        inviteCode: body.inviteCode,
+      });
 
-    const response: AuthResponse = {
-      accessToken: issueToken(created),
-      user: created,
-    };
-    return reply.code(201).send(response);
-  });
+      const response: AuthResponse = {
+        accessToken: issueToken(created),
+        user: created,
+      };
+      return reply.code(201).send(response);
+    },
+  );
 
-  app.post('/v1/auth/login', async (request, reply) => {
-    const body = loginSchema.parse(request.body);
-    const user = await repo.findByEmail(body.email);
+  app.post(
+    '/v1/auth/login',
+    { preHandler: requireRateLimit('login', rateLimiter) },
+    async (request, reply) => {
+      const body = loginSchema.parse(request.body);
+      const user = await repo.findByEmail(body.email);
+      const passwordMatched = await verifyPasswordConstantTime(body.password, user?.passwordHash);
 
-    if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
-      return reply
-        .code(401)
-        .send({ message: 'メールアドレスまたはパスワードが正しくありません。' });
-    }
+      if (!user || !passwordMatched) {
+        return reply
+          .code(401)
+          .send({ message: 'メールアドレスまたはパスワードが正しくありません。' });
+      }
 
-    const profile: UserProfile = {
-      id: user.id,
-      familyId: user.familyId,
-      role: user.role,
-      displayName: user.displayName,
-    };
-    const response: AuthResponse = {
-      accessToken: issueToken(profile),
-      user: profile,
-    };
-    return response;
-  });
+      const profile: UserProfile = {
+        id: user.id,
+        familyId: user.familyId,
+        role: user.role,
+        displayName: user.displayName,
+      };
+      const response: AuthResponse = {
+        accessToken: issueToken(profile),
+        user: profile,
+      };
+      return response;
+    },
+  );
 
   app.get('/v1/me', { preHandler: requireUser }, async (request, reply) => {
     const profile = await repo.findProfileById(request.user.sub, request.user.familyId);

@@ -8,8 +8,10 @@ import { config } from './config.js';
 import { AppError } from './errors.js';
 
 const ORIGINAL_DIRECTORIES = new Set(['original', 'live']);
-const ALLOWED_DIRECTORIES = new Set(['original', 'live', 'processed', 'thumbnails']);
+const DERIVED_DIRECTORIES = new Set(['processed', 'thumbnails']);
+const ALLOWED_DIRECTORIES = new Set([...ORIGINAL_DIRECTORIES, ...DERIVED_DIRECTORIES]);
 const DOWNLOAD_URL_TTL_MS = 15 * 60 * 1000;
+const DOWNLOAD_SIGNING_CONTEXT = 'tsumugi:file-download:v1';
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.heic': 'image/heic',
@@ -80,12 +82,12 @@ let inFlightStorageProbe: Promise<void> | undefined;
  * hard マウントされた NFS がハングした場合にプローブが多重起動しないよう、
  * 実行中の Promise を再利用して単一フライトに保つ。
  */
-export function checkStorage(): Promise<void> {
+export function checkStorage(roots: StorageRoots = defaultRoots): Promise<void> {
   inFlightStorageProbe ??= (async () => {
-    await ensureStorage();
-    await readdir(derivedRoot);
+    await ensureStorage(roots);
+    await readdir(resolve(roots.derivedRoot));
 
-    const probePath = resolve(originalRoot, `.hata-health-${randomUUID()}`);
+    const probePath = resolve(resolve(roots.originalRoot), `.hata-health-${randomUUID()}`);
     const file = await open(probePath, 'wx');
     try {
       await file.writeFile('ok');
@@ -187,17 +189,33 @@ export async function openObject(key: string, roots: StorageRoots = defaultRoots
   };
 }
 
+function deriveDownloadSigningKey(secret: string): Buffer {
+  // JWT 署名鍵と同じ環境変数を使いつつ、HMAC サブキー導出により用途間のトークン混同を防ぐ。
+  return createHmac('sha256', secret).update(DOWNLOAD_SIGNING_CONTEXT).digest();
+}
+
 function signPayload(payload: string, secret: string): string {
-  return createHmac('sha256', secret).update(payload).digest('base64url');
+  return createHmac('sha256', deriveDownloadSigningKey(secret)).update(payload).digest('base64url');
+}
+
+function isDerivedStorageKey(key: string): boolean {
+  const parts = key.split('/');
+  return parts.length === 3 && DERIVED_DIRECTORIES.has(parts[1]);
 }
 
 /**
  * 15 分間有効な HMAC-SHA256 署名付きダウンロードトークンを発行する。
+ * EXIF 除去済みの変換済みカテゴリ（`processed` / `thumbnails`）のみ署名を許可する。
  */
 export function createDownloadToken(
   key: string,
-  options: { now?: number; ttlMs?: number; secret?: string } = {},
+  options: { now?: number; ttlMs?: number; secret?: string; roots?: StorageRoots } = {},
 ): string {
+  resolveStoragePath(key, options.roots);
+  if (!isDerivedStorageKey(key)) {
+    throw new AppError(400, '原本ファイルへの署名URLは発行できません。');
+  }
+
   const now = options.now ?? Date.now();
   const ttlMs = options.ttlMs ?? DOWNLOAD_URL_TTL_MS;
   const secret = options.secret ?? config.JWT_SECRET;
@@ -244,11 +262,14 @@ export function readDownloadToken(
   }
 
   const { key, exp } = parsed as { key: string; exp: number };
-  if (!key || exp < now) {
+  if (!key || !Number.isSafeInteger(exp) || exp < now) {
     throw new AppError(404, 'ダウンロードURLの有効期限が切れています。');
   }
 
   resolveStoragePath(key, options.roots);
+  if (!isDerivedStorageKey(key)) {
+    throw new AppError(404, '無効なダウンロードURLです。');
+  }
   return key;
 }
 

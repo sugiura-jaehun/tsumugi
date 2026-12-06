@@ -169,6 +169,16 @@ export function buildOpenApiDocument(): OpenApiDocument {
         NotFound: { description: '対象リソースが見つからない', content: errorJsonContent },
         Conflict: { description: '重複・サイズ不一致・変換中ロック競合', content: errorJsonContent },
         PayloadTooLarge: { description: 'アップロードサイズが事前申告値を超過', content: errorJsonContent },
+        TooManyRequests: {
+          description: '短時間の試行回数超過（レート制限）',
+          headers: {
+            'Retry-After': {
+              description: '再試行までの待機秒数',
+              schema: { type: 'string', example: '60' },
+            },
+          },
+          content: errorJsonContent,
+        },
       },
     },
   };

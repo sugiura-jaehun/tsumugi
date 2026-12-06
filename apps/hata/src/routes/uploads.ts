@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { InitiateUploadResponse } from '@tsumugi/contracts';
 import { requireUser } from '../auth.js';
 import { sql } from '../db/client.js';
+import { AppError } from '../errors.js';
 import { createUploadUrl, storeObject, verifyObject } from '../storage.js';
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
@@ -129,6 +130,16 @@ const defaultDeps: UploadRouteDeps = {
   verifyObject: (key) => verifyObject(key),
 };
 
+function requireBinaryStream(body: unknown): Readable {
+  if (body && typeof body === 'object' && typeof (body as Readable).pipe === 'function') {
+    return body as Readable;
+  }
+  throw new AppError(
+    400,
+    '画像または動画のバイナリストリーム（image/* または video/*）を送信してください。',
+  );
+}
+
 /**
  * 3 段階アップロード（メタデータ登録 → バイナリ PUT → 完了確定）ルートを登録する。
  *
@@ -183,7 +194,7 @@ export function registerUploadRoutes(
       return reply.code(404).send({ message: 'アップロード待ちのメディアが見つかりません。' });
     }
 
-    await deps.storeObject(media.original_key, request.body as Readable, media.byte_size);
+    await deps.storeObject(media.original_key, requireBinaryStream(request.body), media.byte_size);
     return reply.code(204).send();
   });
 
@@ -196,7 +207,7 @@ export function registerUploadRoutes(
 
     await deps.storeObject(
       media.paired_video_key,
-      request.body as Readable,
+      requireBinaryStream(request.body),
       media.paired_video_byte_size,
     );
     return reply.code(204).send();

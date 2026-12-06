@@ -48,6 +48,25 @@ export async function verifyPassword(password: string, encoded: string): Promise
   return timingSafeEqual(digest, expected);
 }
 
+let dummyPasswordHashPromise: Promise<string> | undefined;
+
+/**
+ * 未登録メールアドレスに対するログイン試行でも同等の scrypt 計算を実行し、
+ * 応答時間差によるアカウント存在推測（タイミング攻撃）を防ぐ。
+ */
+export async function verifyPasswordConstantTime(
+  password: string,
+  encoded: string | undefined,
+): Promise<boolean> {
+  if (!encoded) {
+    dummyPasswordHashPromise ??= hashPassword(randomBytes(32).toString('hex'));
+    const dummyHash = await dummyPasswordHashPromise;
+    await verifyPassword(password, dummyHash);
+    return false;
+  }
+  return verifyPassword(password, encoded);
+}
+
 /** 招待コードを DB 保存・検索用に SHA-256 でハッシュ化する。 */
 export function hashInviteCode(code: string): string {
   return createHash('sha256').update(code).digest('hex');

@@ -42,7 +42,6 @@ services:
     build: ../weaver
     environment:
       DATABASE_URL: postgres://tsumugi:integration-only@postgres:5432/tsumugi
-      REDIS_URL: redis://redis:6379
       ORIGINAL_STORAGE_ROOT: /storage
       DERIVED_STORAGE_ROOT: /derived
     volumes:
@@ -71,7 +70,7 @@ services:
     build:
       context: .
       dockerfile: apps/hata/Dockerfile
-      target: production
+      target: test-runner
     command: ["node", "tests/media.integration.mjs"]
     volumes:
       - fixtures:/fixtures:ro

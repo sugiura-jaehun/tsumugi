@@ -50,7 +50,6 @@ services:
     user: "${STORAGE_UID:-1000}:${STORAGE_GID:-1000}"
     environment:
       DATABASE_URL: "postgres://${POSTGRES_USER:-tsumugi}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tsumugi}"
-      REDIS_URL: "redis://redis:6379"
       ORIGINAL_STORAGE_ROOT: /storage
       DERIVED_STORAGE_ROOT: /derived
     volumes:
@@ -58,7 +57,6 @@ services:
       - ${DERIVED_STORAGE_HOST_PATH:-./derived-storage}:/derived
     depends_on:
       postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
 
   ito:
     build:

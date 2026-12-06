@@ -199,4 +199,27 @@ describe('アップロード API（routes/uploads）', () => {
       await app.close();
     }
   });
+
+  it('バイナリストリーム以外の Content-Type で PUT された場合でも 500 にならず 400 で拒否する', async () => {
+    const { app, token } = await createUploadTestApp();
+    try {
+      const started = await app.inject({
+        method: 'POST',
+        url: '/v1/uploads',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { fileName: 'photo.jpg', contentType: 'image/jpeg', byteSize: 10 },
+      });
+      const { mediaId } = started.json();
+
+      const badPut = await app.inject({
+        method: 'PUT',
+        url: `/v1/uploads/${mediaId}/content`,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        payload: { invalid: true },
+      });
+      assert.equal(badPut.statusCode, 400);
+    } finally {
+      await app.close();
+    }
+  });
 });

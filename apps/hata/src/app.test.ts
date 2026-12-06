@@ -35,4 +35,29 @@ describe('アプリケーション構成（buildApp）', () => {
       await app.close();
     }
   });
+
+  it('ループバック（ローカル Nginx）からの X-Forwarded-For のみを信頼し、外部からの IP 偽装を無視する', async () => {
+    const app = await buildApp({ logger: false, registerShutdownHook: false });
+    app.get('/__test-client-ip', async (request) => ({ ip: request.ip }));
+
+    try {
+      const viaLocalNginx = await app.inject({
+        method: 'GET',
+        url: '/__test-client-ip',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': '192.168.50.25' },
+      });
+      assert.equal(viaLocalNginx.json().ip, '192.168.50.25');
+
+      const spoofedFromLan = await app.inject({
+        method: 'GET',
+        url: '/__test-client-ip',
+        remoteAddress: '192.168.50.99',
+        headers: { 'x-forwarded-for': '10.0.0.1' },
+      });
+      assert.equal(spoofedFromLan.json().ip, '192.168.50.99');
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { hashInviteCode, hashPassword, newInviteCode, verifyPassword } from './auth.js';
+import {
+  hashInviteCode,
+  hashPassword,
+  newInviteCode,
+  verifyPassword,
+  verifyPasswordConstantTime,
+} from './auth.js';
 
 describe('認証・暗号ユーティリティ（auth）', () => {
   it('パスワードのハッシュ化と検証が正しく動作する', async () => {
@@ -17,9 +23,10 @@ describe('認証・暗号ユーティリティ（auth）', () => {
     assert.notEqual(first, second);
   });
 
-  it('壊れたハッシュ形式や長さ不正でも例外を投げず false を返す', async () => {
+  it('壊れたハッシュ形式や長さ不正、未登録ユーザー（undefined）でも例外を投げず false を返す', async () => {
     assert.equal(await verifyPassword('anything', 'malformed'), false);
     assert.equal(await verifyPassword('anything', 'salt:deadbeef'), false);
+    assert.equal(await verifyPasswordConstantTime('anything', undefined), false);
   });
 
   it('招待コードは誤読しやすい文字を除いた 8 文字で生成される', () => {

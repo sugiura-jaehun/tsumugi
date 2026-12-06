@@ -27,7 +27,12 @@ export type BuildAppOptions = {
  */
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const { logger = true, registerShutdownHook = true } = options;
-  const app = Fastify({ logger });
+  // 本番では同一ホスト上の Nginx (127.0.0.1) がリバースプロキシとなるため、
+  // ループバック経由のみ X-Forwarded-For を信頼し、LAN 端末からの IP 偽装を防ぐ。
+  const app = Fastify({
+    logger,
+    trustProxy: ['127.0.0.1/8', '::1/128'],
+  });
 
   await app.register(cors, {
     origin: true,
