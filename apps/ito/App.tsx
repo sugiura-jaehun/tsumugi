@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
-  Pressable,
   SafeAreaView,
   StatusBar as NativeStatusBar,
   StyleSheet,
@@ -15,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import type { UserRole } from '@tsumugi/contracts';
+import { AppHeader } from './src/components/AppHeader';
 import { AuthScreen } from './src/components/AuthScreen';
 import { FamilyMembersPanel } from './src/components/FamilyMembersPanel';
 import { InvitePanel } from './src/components/InvitePanel';
@@ -78,26 +78,40 @@ export default function App() {
     }
   }, []);
 
-  // 起動時に保存済みトークンを復元し、有効性を /v1/me で確認する。
+  // 起動時は /v1/me でトークンの有効性を確認してから一覧取得を開始し、
+  // 期限切れトークンでの不要なエラーアラート表示や画面ちらつきを防ぐ。
   useEffect(() => {
-    getToken()
-      .then((stored) => {
-        setToken(stored);
-        if (!stored) return;
+    let cancelled = false;
 
-        void loadMedia(stored, undefined, true);
-        void fetchMe(stored)
-          .then((user) => {
-            setRole(user.role);
-            if (user.role === 'owner') {
-              void loadFamilyMembers(stored);
-            }
-          })
-          .catch(() => {
-            void clearToken().then(() => setToken(null));
-          });
+    getToken()
+      .then(async (stored) => {
+        if (!stored || cancelled) return;
+        try {
+          const user = await fetchMe(stored);
+          if (cancelled) return;
+          setRole(user.role);
+          setToken(stored);
+          void loadMedia(stored, undefined, true);
+          if (user.role === 'owner') {
+            void loadFamilyMembers(stored);
+          }
+        } catch {
+          await clearToken();
+          if (!cancelled) {
+            setToken(null);
+            setRole(null);
+          }
+        }
       })
-      .finally(() => setBooting(false));
+      .finally(() => {
+        if (!cancelled) {
+          setBooting(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [loadFamilyMembers, loadMedia]);
 
   const handleAuthenticated = async (result: AuthResponse) => {
@@ -111,10 +125,10 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    resetMedia();
     await clearToken();
     setToken(null);
     setRole(null);
-    resetMedia();
     setInviteResult(null);
     setInviteError(null);
     setInviteCopied(false);
@@ -300,66 +314,25 @@ export default function App() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>つむぎ</Text>
-            <Text style={styles.subtitle}>家族の思い出を、ひとつに。</Text>
-          </View>
-
-          <View style={styles.headerActions}>
-            {role === 'owner' && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void handleCreateInvite()}
-                style={styles.textButton}
-              >
-                <Text style={styles.textButtonLabel}>招待</Text>
-              </Pressable>
-            )}
-            {role === 'owner' && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  const nextVisible = !familyVisible;
-                  setFamilyVisible(nextVisible);
-                  if (nextVisible) {
-                    void loadFamilyMembers(token);
-                  }
-                }}
-                style={styles.textButton}
-              >
-                <Text style={styles.textButtonLabel}>家族</Text>
-              </Pressable>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setSelectionMode((current) => !current);
-                setSelectedMediaIds([]);
-                setSelectionError(null);
-              }}
-              style={styles.textButton}
-            >
-              <Text style={styles.textButtonLabel}>
-                {selectionActive ? '選択終了' : '選択'}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void handleLogout()}
-              style={styles.textButton}
-            >
-              <Text style={styles.textButtonLabel}>退出</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void handleSelectMedia()}
-              style={styles.addButton}
-            >
-              <Text style={styles.addButtonText}>追加</Text>
-            </Pressable>
-          </View>
-        </View>
+        <AppHeader
+          role={role}
+          selectionActive={selectionActive}
+          onCreateInvite={() => void handleCreateInvite()}
+          onToggleFamily={() => {
+            const nextVisible = !familyVisible;
+            setFamilyVisible(nextVisible);
+            if (nextVisible) {
+              void loadFamilyMembers(token);
+            }
+          }}
+          onToggleSelectionMode={() => {
+            setSelectionMode((current) => !current);
+            setSelectedMediaIds([]);
+            setSelectionError(null);
+          }}
+          onLogout={() => void handleLogout()}
+          onAddMedia={() => void handleSelectMedia()}
+        />
 
         {inviteResult && (
           <InvitePanel
@@ -458,49 +431,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: 12,
-  },
-  header: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 16,
-  },
-  headerActions: {
-    alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    justifyContent: 'flex-end',
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: 2,
-  },
-  subtitle: {
-    color: colors.textMuted,
-    fontSize: 13,
-    marginTop: 2,
-  },
-  addButton: {
-    backgroundColor: colors.brand,
-    borderRadius: 22,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  addButtonText: {
-    color: colors.textInverse,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  textButton: {
-    padding: 8,
-  },
-  textButtonLabel: {
-    color: colors.textMuted,
-    fontSize: 13,
   },
   list: {
     paddingBottom: 32,

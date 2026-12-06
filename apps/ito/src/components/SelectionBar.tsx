@@ -97,7 +97,7 @@ const styles = StyleSheet.create({
     padding: 12,
     position: 'absolute',
     right: 16,
-    shadowColor: '#000',
+    shadowColor: colors.shadow,
     shadowOpacity: 0.2,
     shadowRadius: 10,
   },

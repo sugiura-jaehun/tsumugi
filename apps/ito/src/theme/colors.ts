@@ -29,4 +29,5 @@ export const colors = {
   overlayBadge: 'rgba(0, 0, 0, 0.65)',
   selectionSurface: 'rgba(255, 255, 255, 0.92)',
   surfaceOnDark: 'rgba(255, 255, 255, 0.14)',
+  shadow: '#000000',
 } as const;

@@ -46,3 +46,9 @@ const server = createServer(async (request, response) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`ito-web static server listening on http://0.0.0.0:${PORT}`);
 });
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    server.close(() => process.exit(0));
+  });
+}

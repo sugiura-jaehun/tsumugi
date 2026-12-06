@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @tsumugi/hata --filter @tsumugi/ito dev",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @tsumugi/hata test",
+    "test": "pnpm -r test",
     "db:migrate": "pnpm --filter @tsumugi/hata db:migrate"
   }
 }

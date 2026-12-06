@@ -32,7 +32,7 @@ jobs:
       - name: 全パッケージの型チェック
         run: pnpm typecheck
 
-      - name: hata 単体テスト（1 ファイル 1 テストファイル）
+      - name: hata / ito 単体テスト
         run: pnpm test
 
       - name: hata 本番ビルド確認

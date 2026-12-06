@@ -23,6 +23,11 @@ export async function downloadMedia(items: MediaItem[]): Promise<number> {
     const fileUri = `${FileSystem.cacheDirectory}${buildDownloadFileName(item)}`;
     const result = await FileSystem.downloadAsync(item.playbackUrl, fileUri);
     try {
+      // FileSystem.downloadAsync は 404/500 でも例外を投げないため、
+      // 期限切れ URL のエラー応答をカメラロールへ保存しないよう HTTP ステータスを検証する。
+      if (result.status < 200 || result.status >= 300) {
+        throw new Error('ファイルを取得できませんでした。画面を更新してからもう一度お試しください。');
+      }
       await MediaLibrary.createAssetAsync(result.uri);
     } finally {
       await FileSystem.deleteAsync(result.uri, { idempotent: true });
