@@ -14,9 +14,11 @@ tsumugi/
 │       ├── app.ts        # Fastify インスタンス構築・プラグイン登録
 │       ├── server.ts     # 起動エントリポイントとグレースフルシャットダウン
 │       ├── routes/       # ドメイン別 HTTP ルート (auth / family / uploads / media / files / health)
-│       ├── auth.ts       # scrypt ハッシュ・招待コード・JWT / owner 認可
-│       ├── storage.ts    # 原本/変換済み 2 ルート管理・パストラバーサル防御・HMAC 署名 URL
+│       ├── auth.ts       # scrypt ハッシュ（定数時間ダミー検証付き）・招待コード・JWT / owner 認可
+│       ├── rateLimit.ts  # Redis アトミック Lua カウンタによる認証レート制限（障害時フェイルオープン）
+│       ├── storage.ts    # 原本/変換済み 2 ルート管理・パストラバーサル防御・ドメイン分離 HMAC 署名 URL
 │       ├── range.ts      # HTTP Byte Range ヘッダパーサ
+│       ├── reprocess.ts  # 既存メディア再変換メンテナンス CLI
 │       └── errors.ts     # ZodError / AppError 共通エラーハンドラ
 ├── apps/ito/             # Expo / React Native フロントエンド
 │   └── src/
@@ -55,7 +57,7 @@ Debian側はホスト上のNginxからDocker内のhataへ転送します。hata�
 
 ## メディア処理
 
-写真、動画、Live Photoをhataにアップロードすると、原本はNFS経由でweaverのSSDに保存されます。全種類が `processing` になり、PostgreSQL上の永続ジョブとしてweaverが変換します。Redis停止中も変換ジョブは失われません。
+写真、動画、Live Photoをhataにアップロードすると、原本はNFS経由でweaverのSSDに保存されます。全種類が `processing` になり、PostgreSQL上の永続ジョブとしてweaverが変換します。Redisはログイン・新規登録のブルートフォース対策（短期レート制限）と稼働監視に使用し、Redis停止中も変換ジョブは失われません。
 
 - 写真（HEIC/JPEG/PNG/WebP）: 長辺最大2560pxのJPEGと長辺最大640pxのJPEGサムネイル。向きを補正し、透明部分は白背景にします。アニメーション画像は先頭フレームを使用します。
 - 動画: H.264/AAC MP4とJPEGサムネイル。
