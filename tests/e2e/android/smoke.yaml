@@ -15,8 +15,10 @@ appId: com.tsumugi.ito
 - tapOn: "新規登録"
 - tapOn: "表示名"
 - inputText: "Android管理者"
+- hideKeyboard
 - tapOn: "メールアドレス"
 - inputText: "android-e2e@example.invalid"
+- hideKeyboard
 - tapOn: "パスワード（8文字以上）"
 - inputText: "android-e2e-password"
 - hideKeyboard
@@ -39,6 +41,7 @@ appId: com.tsumugi.ito
     timeout: 10000
 - tapOn: "メールアドレス"
 - inputText: "android-e2e@example.invalid"
+- hideKeyboard
 - tapOn: "パスワード（8文字以上）"
 - inputText: "android-e2e-password"
 - hideKeyboard
