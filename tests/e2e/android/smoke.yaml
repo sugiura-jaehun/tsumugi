@@ -2,21 +2,18 @@
 # Android エミュレータ上の com.tsumugi.ito に対し、起動・初回登録・招待表示・退出・再ログインを検証する。
 appId: com.tsumugi.ito
 ---
+# Given: アプリ状態を初期化したうえで Android アプリを起動し、認証画面が表示されている状態
 - launchApp:
     clearState: true
-
-# エミュレータ起動直後にシステム UI / Quickstep の ANR ダイアログが出た場合は閉じて続行する
 - tapOn:
     text: "Wait"
     optional: true
-
-# 1. 初回 JS バンドル読み込み完了と認証画面の初期表示を確認
 - extendedWaitUntil:
     visible: "つむぎ"
     timeout: 60000
 - assertVisible: "家族だけの思い出アルバム"
 
-# 2. 新規登録タブへ切り替え、最初の管理者ユーザーを作成
+# When: 新規登録タブから最初の管理者アカウントを作成し、招待コードを発行する
 - tapOn: "新規登録"
 - tapOn: "表示名"
 - inputText: "Android管理者"
@@ -29,7 +26,7 @@ appId: com.tsumugi.ito
 - hideKeyboard
 - tapOn: "家族をはじめる"
 
-# 3. ホーム画面への遷移と管理者向け「招待」機能を確認
+# Then: ホーム画面へ遷移し、管理者専用の招待コードパネルを開閉できる
 - extendedWaitUntil:
     visible: "家族の思い出を、ひとつに。"
     timeout: 20000
@@ -39,7 +36,7 @@ appId: com.tsumugi.ito
     timeout: 10000
 - tapOn: "閉じる"
 
-# 4. ログアウト後に同じ認証情報で再ログインできることを確認
+# When: 一度ログアウトし、同じメールアドレスとパスワードで再ログインする
 - tapOn: "退出"
 - extendedWaitUntil:
     visible: "家族だけの思い出アルバム"
@@ -53,6 +50,8 @@ appId: com.tsumugi.ito
 - tapOn:
     text: "ログイン"
     index: 1
+
+# Then: 再びホーム画面が表示される
 - extendedWaitUntil:
     visible: "家族の思い出を、ひとつに。"
     timeout: 20000

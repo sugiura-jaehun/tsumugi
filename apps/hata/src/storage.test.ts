@@ -23,63 +23,71 @@ describe('ストレージ管理・署名 URL（storage）', () => {
   };
 
   it('カテゴリに応じて原本ルートと変換済みルートへ正しく振り分ける', () => {
-    assert.equal(
-      resolveStoragePath('family-1/original/item.heic', roots),
-      join(roots.originalRoot, 'family-1/original/item.heic'),
-    );
-    assert.equal(
-      resolveStoragePath('family-1/live/item.mov', roots),
-      join(roots.originalRoot, 'family-1/live/item.mov'),
-    );
-    assert.equal(
-      resolveStoragePath('family-1/processed/item.jpg', roots),
-      join(roots.derivedRoot, 'family-1/processed/item.jpg'),
-    );
-    assert.equal(
-      resolveStoragePath('family-1/thumbnails/item.jpg', roots),
-      join(roots.derivedRoot, 'family-1/thumbnails/item.jpg'),
-    );
+    // Given: 原本系 (original / live) と変換済み系 (processed / thumbnails) の 4 カテゴリのキー
+    const originalKey = 'family-1/original/item.heic';
+    const liveKey = 'family-1/live/item.mov';
+    const processedKey = 'family-1/processed/item.jpg';
+    const thumbnailKey = 'family-1/thumbnails/item.jpg';
+
+    // When: それぞれの論理キーを物理パスへ解決する
+    const originalPath = resolveStoragePath(originalKey, roots);
+    const livePath = resolveStoragePath(liveKey, roots);
+    const processedPath = resolveStoragePath(processedKey, roots);
+    const thumbnailPath = resolveStoragePath(thumbnailKey, roots);
+
+    // Then: 原本系は originalRoot、変換済み系は derivedRoot 配下のパスへ解決される
+    assert.equal(originalPath, join(roots.originalRoot, originalKey));
+    assert.equal(livePath, join(roots.originalRoot, liveKey));
+    assert.equal(processedPath, join(roots.derivedRoot, processedKey));
+    assert.equal(thumbnailPath, join(roots.derivedRoot, thumbnailKey));
   });
 
   it('パストラバーサルや許可外ディレクトリのキーを拒否する', () => {
-    for (const invalidKey of [
+    // Given: 親ディレクトリ参照・未知カテゴリ・階層数不一致・空文字の不正キー群
+    const invalidKeys = [
       '../original/secret.jpg',
       'family-1/original/../../etc/passwd',
       'family-1/unknown/item.jpg',
       'family-1/original',
       'family-1/original/sub/item.jpg',
       '',
-    ]) {
-      assert.throws(() => resolveStoragePath(invalidKey, roots));
+    ];
+
+    for (const invalidKey of invalidKeys) {
+      // When: 不正キーのパス解決を試みる
+      const resolveAction = () => resolveStoragePath(invalidKey, roots);
+
+      // Then: 例外が送出されてアクセスが拒否される
+      assert.throws(resolveAction);
     }
   });
 
   it('HMAC 署名付きダウンロードトークンの検証・期限切れ・改ざん検知が機能する', () => {
+    // Given: 変換済み画像キーに対して 60 秒有効で発行した署名トークンと改ざんトークン
     const issuedAt = 1_700_000_000_000;
     const token = createDownloadToken('family-1/processed/photo.jpg', {
       now: issuedAt,
       ttlMs: 60_000,
       secret: TEST_SECRET,
     });
+    const [payload, signature] = token.split('.');
+    const tampered = `${payload}.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`;
 
-    assert.equal(
-      readDownloadToken(token, { now: issuedAt + 30_000, secret: TEST_SECRET, roots }),
-      'family-1/processed/photo.jpg',
-    );
+    // When: 有効期限内のトークンを検証する
+    const verifiedKey = readDownloadToken(token, {
+      now: issuedAt + 30_000,
+      secret: TEST_SECRET,
+      roots,
+    });
 
-    // 有効期限切れを拒否
+    // Then: 元のキーが復元され、期限切れ・署名改ざん・原本カテゴリへの署名発行はすべて拒否される
+    assert.equal(verifiedKey, 'family-1/processed/photo.jpg');
     assert.throws(() =>
       readDownloadToken(token, { now: issuedAt + 60_001, secret: TEST_SECRET, roots }),
     );
-
-    // 署名改ざんを拒否
-    const [payload, signature] = token.split('.');
-    const tampered = `${payload}.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`;
     assert.throws(() =>
       readDownloadToken(tampered, { now: issuedAt + 1_000, secret: TEST_SECRET, roots }),
     );
-
-    // 原本カテゴリ (original / live) への署名発行を拒否し、EXIF 付きの生ファイル露出を防ぐ
     assert.throws(() =>
       createDownloadToken('family-1/original/photo.heic', { secret: TEST_SECRET, roots }),
     );
@@ -89,26 +97,23 @@ describe('ストレージ管理・署名 URL（storage）', () => {
   });
 
   it('storeObject は予定サイズ一致時のみ配置し、超過・不足時は一時ファイルを残さない', async () => {
+    // Given: 一時ディレクトリ上に用意した原本・変換済みストレージルート
     const tempBase = await mkdtemp(join(tmpdir(), 'tsumugi-storage-test-'));
     const tempRoots: StorageRoots = {
       originalRoot: join(tempBase, 'original'),
       derivedRoot: join(tempBase, 'derived'),
     };
+    const payload = Buffer.from('hello tsumugi');
 
     try {
-      const payload = Buffer.from('hello tsumugi');
+      // When: 正常サイズの保存、サイズ超過 (413)・不足 (400) の保存、削除、疎通検査を順に実行する
       await storeObject(
         'family-1/original/sample.jpg',
         Readable.from([payload]),
         payload.length,
         tempRoots,
       );
-      assert.deepEqual(
-        await readFile(join(tempRoots.originalRoot, 'family-1/original/sample.jpg')),
-        payload,
-      );
 
-      // サイズ超過時はエラーになり、一時ファイルが掃除される
       await assert.rejects(
         () =>
           storeObject(
@@ -120,7 +125,6 @@ describe('ストレージ管理・署名 URL（storage）', () => {
         { statusCode: 413 },
       );
 
-      // サイズ不足時もエラーになり、一時ファイルが掃除される
       await assert.rejects(
         () =>
           storeObject(
@@ -132,18 +136,22 @@ describe('ストレージ管理・署名 URL（storage）', () => {
         { statusCode: 400 },
       );
 
-      const files = await readdir(join(tempRoots.originalRoot, 'family-1/original'));
-      assert.deepEqual(files, ['sample.jpg']);
+      const savedBytes = await readFile(join(tempRoots.originalRoot, 'family-1/original/sample.jpg'));
+      const remainingBeforeDelete = await readdir(join(tempRoots.originalRoot, 'family-1/original'));
+      const deletedExisting = await deleteObjectIfWritable('family-1/original/sample.jpg', tempRoots);
+      const deletedMissing = await deleteObjectIfWritable('family-1/original/missing.jpg', tempRoots);
+      const remainingAfterDelete = await readdir(join(tempRoots.originalRoot, 'family-1/original'));
 
-      // 削除処理は実ファイルを消し、存在しないキーに対しても冪等に成功する
-      assert.equal(await deleteObjectIfWritable('family-1/original/sample.jpg', tempRoots), true);
-      assert.equal(await deleteObjectIfWritable('family-1/original/missing.jpg', tempRoots), true);
-      assert.deepEqual(await readdir(join(tempRoots.originalRoot, 'family-1/original')), []);
-
-      // checkStorage が両ディレクトリを確認し、プローブ用一時ファイルを残さないこと
       await mkdir(tempRoots.derivedRoot, { recursive: true });
       await checkStorage(tempRoots);
       const rootEntries = await readdir(tempRoots.originalRoot);
+
+      // Then: 正常分のみ配置され、異常時やヘルスチェックの一時ファイルは一切残らない
+      assert.deepEqual(savedBytes, payload);
+      assert.deepEqual(remainingBeforeDelete, ['sample.jpg']);
+      assert.equal(deletedExisting, true);
+      assert.equal(deletedMissing, true);
+      assert.deepEqual(remainingAfterDelete, []);
       assert.equal(rootEntries.some((entry) => entry.startsWith('.hata-health-')), false);
     } finally {
       await rm(tempBase, { recursive: true, force: true });

@@ -41,25 +41,34 @@ async function waitForConversion(mediaId, token) {
 }
 
 async function verifySignedAssetDelivery(url) {
+  // Given: メディア API が発行した変換済みファイルの署名付き URL とディスク上の期待データ
   assert.ok(url);
   const signedToken = new URL(url).searchParams.get('token');
   const [payload, signature] = signedToken.split('.');
   const { key } = JSON.parse(Buffer.from(payload, 'base64url'));
-
   assert.ok(key.includes('/processed/') || key.includes('/thumbnails/'));
-
   const expected = await readFile(`/derived/${key}`);
-  const served = await fetch(url);
-  assert.equal(served.status, 200);
-  assert.equal(served.headers.get('content-type'), key.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
-  assert.deepEqual(Buffer.from(await served.arrayBuffer()), expected);
 
-  // HTTP Byte Range (206 Partial Content) の 3 パターンを検証
+  // When: 全体取得・単一 Range 3 パターン・範囲外 Range・署名改ざん URL へそれぞれアクセスする
+  const served = await fetch(url);
   const rangeCases = [
     ['bytes=0-9', 0, 9],
     ['bytes=-10', expected.length - 10, expected.length - 1],
     ['bytes=10-', 10, expected.length - 1],
   ];
+  const invalidRange = await fetch(url, { headers: { range: `bytes=${expected.length}-` } });
+  const tampered = new URL(url);
+  tampered.searchParams.set(
+    'token',
+    `${payload}.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`,
+  );
+  const badSignature = await fetch(tampered);
+
+  // Then: 正常配信 (200/206)、範囲外拒否 (416)、原本ディスクへの混入なし、改ざん拒否 (404) をすべて満たす
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get('content-type'), key.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), expected);
+
   for (const [range, start, end] of rangeCases) {
     const partial = await fetch(url, { headers: { range } });
     assert.equal(partial.status, 206);
@@ -67,24 +76,13 @@ async function verifySignedAssetDelivery(url) {
     assert.deepEqual(Buffer.from(await partial.arrayBuffer()), expected.subarray(start, end + 1));
   }
 
-  // 範囲外レンジに対する 416 Range Not Satisfiable を検証
-  const invalidRange = await fetch(url, { headers: { range: `bytes=${expected.length}-` } });
   assert.equal(invalidRange.status, 416);
   assert.equal(invalidRange.headers.get('content-range'), `bytes */${expected.length}`);
-
-  // 変換済みファイルが原本 SSD 側に存在しないことを検証
   await assert.rejects(stat(`/storage/${key}`), 'derived output must not be on original SSD');
-
-  // 署名改ざんトークンが拒否されることを検証
-  const tampered = new URL(url);
-  tampered.searchParams.set(
-    'token',
-    `${payload}.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`,
-  );
-  const badSignature = await fetch(tampered);
   assert.equal(badSignature.status, 404);
 }
 
+// Given: 初回登録した家族管理者アカウント、テスト用フィクスチャ、および稼働状態 (/ready=200) のバックエンド一式
 const auth = await requestJson('/v1/auth/register', {
   method: 'POST',
   body: JSON.stringify({
@@ -96,7 +94,6 @@ const auth = await requestJson('/v1/auth/register', {
 const { accessToken: token, user } = auth;
 const sampleVideo = await readFile('/fixtures/video.mov');
 
-// weaver の初回ハートビート反映までわずかな時間差があるため、/ready が 200 になるまで待機する。
 let readyStatus = 0;
 for (let attempt = 0; attempt < 30; attempt += 1) {
   readyStatus = (await fetch(`${API_BASE}/ready`)).status;
@@ -115,9 +112,11 @@ const testCases = [
 ];
 
 for (const { name, contentType, live, broken } of testCases) {
+  // Given: アップロード対象のメディアバイナリ（破損ケースでは不正なペア動画）
   const bytes = await readFile(`/fixtures/${name}`);
   const pairBytes = broken ? Buffer.from('invalid video') : sampleVideo;
 
+  // When: 3 段階アップロードを実行し、weaver の非同期変換完了までポーリング待機する
   const started = await requestJson(
     '/v1/uploads',
     {
@@ -159,6 +158,7 @@ for (const { name, contentType, live, broken } of testCases) {
   await requestJson(`/v1/uploads/${started.mediaId}/complete`, { method: 'POST' }, token);
   const item = await waitForConversion(started.mediaId, token);
 
+  // Then: 原本が無変更で保持され、破損時は非公開の failed、正常時は別ディスクから署名配信される
   const sourceKey = `${user.familyId}/original/${started.mediaId}.${name.split('.').at(-1)}`;
   assert.deepEqual(await readFile(`/storage/${sourceKey}`), bytes, 'original bytes must not change');
   if (live) {
@@ -189,11 +189,13 @@ for (const { name, contentType, live, broken } of testCases) {
   console.log(`PASS ${live ? 'Live Photo' : name}: upload → conversion → hata delivery, separate disks`);
 }
 
+// When: 変換済みディレクトリ内の一時ファイル残存とメディア一覧 API を確認する
 const leftoverTempFiles = (await readdir('/derived', { recursive: true })).filter((name) =>
   name.endsWith('.writing'),
 );
-assert.equal(leftoverTempFiles.length, 0);
-
 const listing = await requestJson('/v1/media', {}, token);
+
+// Then: .writing 一時ファイルが 0 件であり、全テストケース分のメディアが一覧取得できる
+assert.equal(leftoverTempFiles.length, 0);
 assert.equal(listing.items.length, testCases.length);
 console.log('PASS list, per-item status, MIME types, signed URLs and temporary-file cleanup');

@@ -12,9 +12,20 @@ import {
 
 describe('アップロード API（routes/uploads）', () => {
   it('ファイル名から危険な文字を除いた安全な拡張子だけを抽出する', () => {
-    assert.equal(extractSafeExtension('IMG_0001.HEIC', ''), '.HEIC');
-    assert.equal(extractSafeExtension('weird../name.jp$g', ''), '.jpg');
-    assert.equal(extractSafeExtension('no-extension', '.mov'), '.mov');
+    // Given: 通常のファイル名・記号混入ファイル名・拡張子なしファイル名
+    const cases = [
+      ['IMG_0001.HEIC', '', '.HEIC'],
+      ['weird../name.jp$g', '', '.jpg'],
+      ['no-extension', '.mov', '.mov'],
+    ] as const;
+
+    for (const [fileName, fallback, expected] of cases) {
+      // When: 安全な拡張子を抽出する
+      const actual = extractSafeExtension(fileName, fallback);
+
+      // Then: 英数字とドットのみで構成された拡張子（またはフォールバック値）が返る
+      assert.equal(actual, expected);
+    }
   });
 
   async function createUploadTestApp() {
@@ -80,11 +91,13 @@ describe('アップロード API（routes/uploads）', () => {
   }
 
   it('Live Photo の 3 段階アップロード（開始 → 静止画 PUT → ペア動画 PUT → 完了）で processing へ遷移する', async () => {
+    // Given: 認証済みユーザーと送信予定の静止画・ペア動画バイナリ
     const { app, token, records } = await createUploadTestApp();
-    try {
-      const photoBytes = Buffer.from('jpeg-binary');
-      const liveBytes = Buffer.from('quicktime-binary');
+    const photoBytes = Buffer.from('jpeg-binary');
+    const liveBytes = Buffer.from('quicktime-binary');
 
+    try {
+      // When: アップロード開始 → 静止画 PUT → ペア動画 PUT → 完了確定を順に呼び出す
       const started = await app.inject({
         method: 'POST',
         url: '/v1/uploads',
@@ -100,9 +113,7 @@ describe('アップロード API（routes/uploads）', () => {
           },
         },
       });
-      assert.equal(started.statusCode, 201);
       const { mediaId, pairedVideoUploadUrl } = started.json();
-      assert.ok(pairedVideoUploadUrl);
 
       const putPhoto = await app.inject({
         method: 'PUT',
@@ -110,21 +121,23 @@ describe('アップロード API（routes/uploads）', () => {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'image/heic' },
         payload: photoBytes,
       });
-      assert.equal(putPhoto.statusCode, 204);
-
       const putPaired = await app.inject({
         method: 'PUT',
         url: `/v1/uploads/${mediaId}/paired-content`,
         headers: { authorization: `Bearer ${token}`, 'content-type': 'video/quicktime' },
         payload: liveBytes,
       });
-      assert.equal(putPaired.statusCode, 204);
-
       const completed = await app.inject({
         method: 'POST',
         url: `/v1/uploads/${mediaId}/complete`,
         headers: { authorization: `Bearer ${token}` },
       });
+
+      // Then: 各ステップが成功し、レコードの状態が weaver 変換対象の processing へ遷移する
+      assert.equal(started.statusCode, 201);
+      assert.ok(pairedVideoUploadUrl);
+      assert.equal(putPhoto.statusCode, 204);
+      assert.equal(putPaired.statusCode, 204);
       assert.equal(completed.statusCode, 204);
       assert.equal(records.get(mediaId)?.status, 'processing');
     } finally {
@@ -133,8 +146,11 @@ describe('アップロード API（routes/uploads）', () => {
   });
 
   it('動画に pairedVideo を指定したリクエストは 400 で拒否する', async () => {
+    // Given: 本体が video/mp4 なのに pairedVideo を同時に指定した不正ペイロード
     const { app, token } = await createUploadTestApp();
+
     try {
+      // When: POST /v1/uploads へリクエストを送る
       const response = await app.inject({
         method: 'POST',
         url: '/v1/uploads',
@@ -146,6 +162,8 @@ describe('アップロード API（routes/uploads）', () => {
           pairedVideo: { fileName: 'pair.mov', contentType: 'video/quicktime', byteSize: 50 },
         },
       });
+
+      // Then: 400 Bad Request で拒否される
       assert.equal(response.statusCode, 400);
     } finally {
       await app.close();
@@ -153,7 +171,9 @@ describe('アップロード API（routes/uploads）', () => {
   });
 
   it('ファイル未送信やサイズ不一致の complete は 409 を返し processing に進めない', async () => {
+    // Given: 100 バイト予定でアップロード開始済みのメディアレコード
     const { app, token, records, storedSizes } = await createUploadTestApp();
+
     try {
       const started = await app.inject({
         method: 'POST',
@@ -163,21 +183,21 @@ describe('アップロード API（routes/uploads）', () => {
       });
       const { mediaId } = started.json();
 
-      // 未送信で complete -> 409
+      // When: 実ファイル未送信の状態と、予定と異なる 50 バイトが保存された状態で complete を呼ぶ
       const missing = await app.inject({
         method: 'POST',
         url: `/v1/uploads/${mediaId}/complete`,
         headers: { authorization: `Bearer ${token}` },
       });
-      assert.equal(missing.statusCode, 409);
-
-      // サイズ不一致で complete -> 409
       storedSizes.set(records.get(mediaId)!.original_key, 50);
       const mismatch = await app.inject({
         method: 'POST',
         url: `/v1/uploads/${mediaId}/complete`,
         headers: { authorization: `Bearer ${token}` },
       });
+
+      // Then: いずれも 409 Conflict となり、status は uploading のまま維持される
+      assert.equal(missing.statusCode, 409);
       assert.equal(mismatch.statusCode, 409);
       assert.equal(records.get(mediaId)?.status, 'uploading');
     } finally {
@@ -186,14 +206,19 @@ describe('アップロード API（routes/uploads）', () => {
   });
 
   it('存在しないメディア ID への PUT / complete は 404 を返す', async () => {
+    // Given: DB に登録されていない未知のメディア UUID
     const { app, token } = await createUploadTestApp();
+    const unknownId = newId();
+
     try {
-      const unknownId = newId();
+      // When: 未知の ID に対して complete を呼び出す
       const response = await app.inject({
         method: 'POST',
         url: `/v1/uploads/${unknownId}/complete`,
         headers: { authorization: `Bearer ${token}` },
       });
+
+      // Then: 404 Not Found が返る
       assert.equal(response.statusCode, 404);
     } finally {
       await app.close();
@@ -201,7 +226,9 @@ describe('アップロード API（routes/uploads）', () => {
   });
 
   it('バイナリストリーム以外の Content-Type で PUT された場合でも 500 にならず 400 で拒否する', async () => {
+    // Given: アップロード開始済みのメディア ID と application/json の不正 PUT ボディ
     const { app, token } = await createUploadTestApp();
+
     try {
       const started = await app.inject({
         method: 'POST',
@@ -211,12 +238,15 @@ describe('アップロード API（routes/uploads）', () => {
       });
       const { mediaId } = started.json();
 
+      // When: 画像ストリームではなく JSON ペイロードを PUT /v1/uploads/:id/content へ送る
       const badPut = await app.inject({
         method: 'PUT',
         url: `/v1/uploads/${mediaId}/content`,
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         payload: { invalid: true },
       });
+
+      // Then: 500 内部エラーではなく 400 Bad Request として安全に拒否される
       assert.equal(badPut.statusCode, 400);
     } finally {
       await app.close();

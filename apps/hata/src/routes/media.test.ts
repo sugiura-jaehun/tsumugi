@@ -182,35 +182,39 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
   }
 
   it('GET /v1/media/:id は ready の Live Photo に署名 URL を付与し、failed には URL を公開しない', async () => {
+    // Given: ready の Live Photo、failed の動画、および別家族のメディアが存在する状態
     const { app, memberAToken, readyId, failedId, otherFamilyMediaId } =
       await createMediaTestApp();
+
     try {
+      // When: 同一家族の ready / failed メディアと別家族のメディアをそれぞれ単体取得する
       const ready = await app.inject({
         method: 'GET',
         url: `/v1/media/${readyId}`,
         headers: { authorization: `Bearer ${memberAToken}` },
       });
+      const failed = await app.inject({
+        method: 'GET',
+        url: `/v1/media/${failedId}`,
+        headers: { authorization: `Bearer ${memberAToken}` },
+      });
+      const other = await app.inject({
+        method: 'GET',
+        url: `/v1/media/${otherFamilyMediaId}`,
+        headers: { authorization: `Bearer ${memberAToken}` },
+      });
+
+      // Then: ready のみに署名 URL が付与され、failed は URL なし、別家族は 404 になる
       assert.equal(ready.statusCode, 200);
       assert.equal(ready.json().kind, 'livePhoto');
       assert.ok(ready.json().playbackUrl);
       assert.ok(ready.json().pairedVideoUrl);
       assert.ok(ready.json().thumbnailUri);
 
-      const failed = await app.inject({
-        method: 'GET',
-        url: `/v1/media/${failedId}`,
-        headers: { authorization: `Bearer ${memberAToken}` },
-      });
       assert.equal(failed.statusCode, 200);
       assert.equal(failed.json().playbackUrl, undefined);
       assert.equal(failed.json().thumbnailUri, undefined);
 
-      // 別家族のメディアは 404
-      const other = await app.inject({
-        method: 'GET',
-        url: `/v1/media/${otherFamilyMediaId}`,
-        headers: { authorization: `Bearer ${memberAToken}` },
-      });
       assert.equal(other.statusCode, 404);
     } finally {
       await app.close();
@@ -218,33 +222,37 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
   });
 
   it('GET /v1/media はカーソルベースで次ページを返し、他家族のカーソル指定時は空ページを返す', async () => {
+    // Given: 同一家族に複数件のメディアと別家族のメディア ID が存在する状態
     const { app, memberAToken, readyId, failedId, otherFamilyMediaId } =
       await createMediaTestApp();
+
     try {
+      // When: limit=1 で 1 ページ目・次カーソル指定の 2 ページ目・他家族カーソル指定を順に取得する
       const firstPage = await app.inject({
         method: 'GET',
         url: '/v1/media?limit=1',
         headers: { authorization: `Bearer ${memberAToken}` },
       });
-      assert.equal(firstPage.statusCode, 200);
-      assert.equal(firstPage.json().items.length, 1);
-      assert.equal(firstPage.json().items[0].id, readyId);
-      assert.equal(firstPage.json().nextCursor, readyId);
-
       const secondPage = await app.inject({
         method: 'GET',
         url: `/v1/media?limit=1&cursor=${readyId}`,
         headers: { authorization: `Bearer ${memberAToken}` },
       });
-      assert.equal(secondPage.statusCode, 200);
-      assert.equal(secondPage.json().items[0].id, failedId);
-
-      // 他家族のカーソル ID は同一家族境界チェックにより空返却
       const crossFamilyCursor = await app.inject({
         method: 'GET',
         url: `/v1/media?cursor=${otherFamilyMediaId}`,
         headers: { authorization: `Bearer ${memberAToken}` },
       });
+
+      // Then: 新しい順にページングされ、他家族のカーソル ID ではデータ漏えいなく空ページが返る
+      assert.equal(firstPage.statusCode, 200);
+      assert.equal(firstPage.json().items.length, 1);
+      assert.equal(firstPage.json().items[0].id, readyId);
+      assert.equal(firstPage.json().nextCursor, readyId);
+
+      assert.equal(secondPage.statusCode, 200);
+      assert.equal(secondPage.json().items[0].id, failedId);
+
       assert.equal(crossFamilyCursor.statusCode, 200);
       assert.deepEqual(crossFamilyCursor.json(), { items: [], nextCursor: null });
     } finally {
@@ -253,14 +261,18 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
   });
 
   it('DELETE /v1/media/:id は投稿者本人が変換失敗メディアを削除でき、関連ファイル削除も実行する', async () => {
+    // Given: メンバーA本人が投稿した変換失敗 (failed) 状態の動画メディア
     const { app, memberAToken, failedId, removedKeys } = await createMediaTestApp();
+
     try {
+      // When: 投稿者本人のトークンで DELETE /v1/media/:id を呼び出す
       const response = await app.inject({
         method: 'DELETE',
         url: `/v1/media/${failedId}`,
         headers: { authorization: `Bearer ${memberAToken}` },
       });
 
+      // Then: 204 No Content となり、原本を含む関連ストレージキーの削除が実行される
       assert.equal(response.statusCode, 204);
       assert.ok(removedKeys.some((k) => k.includes(`/original/${failedId}.mov`)));
     } finally {
@@ -269,27 +281,30 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
   });
 
   it('DELETE /v1/media/:id は管理者が他メンバーの投稿を削除できるが、別の一般メンバーは 403 になる', async () => {
+    // Given: メンバーAの投稿（ready および変換ロック中）と、管理者・別メンバーBのトークン
     const { app, ownerToken, memberBToken, readyId, lockedId } = await createMediaTestApp();
+
     try {
+      // When: 別メンバーBによる削除、変換ロック中メディアの削除、管理者による削除を順に実行する
       const forbidden = await app.inject({
         method: 'DELETE',
         url: `/v1/media/${readyId}`,
         headers: { authorization: `Bearer ${memberBToken}` },
       });
-      assert.equal(forbidden.statusCode, 403);
-
       const locked = await app.inject({
         method: 'DELETE',
         url: `/v1/media/${lockedId}`,
         headers: { authorization: `Bearer ${ownerToken}` },
       });
-      assert.equal(locked.statusCode, 409);
-
       const byOwner = await app.inject({
         method: 'DELETE',
         url: `/v1/media/${readyId}`,
         headers: { authorization: `Bearer ${ownerToken}` },
       });
+
+      // Then: 別メンバーは 403、変換ロック中は 409、管理者による削除は 204 になる
+      assert.equal(forbidden.statusCode, 403);
+      assert.equal(locked.statusCode, 409);
       assert.equal(byOwner.statusCode, 204);
     } finally {
       await app.close();
@@ -297,9 +312,10 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
   });
 
   it('旧形式の original キーを持つレコードが含まれていても例外を投げず URL 未付与として扱う', () => {
+    // Given: 移行前の旧構成で processed_key が original/ を指しているレコード
     const familyId = newId();
     const id = newId();
-    const dto = toMediaDto({
+    const legacyRow: MediaRow = {
       id,
       kind: 'image',
       status: 'ready',
@@ -311,7 +327,12 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
       processed_key: `${familyId}/original/${id}.jpg`,
       processed_paired_video_key: null,
       thumbnail_key: null,
-    });
+    };
+
+    // When: クライアント返却用の MediaDto へ変換する
+    const dto = toMediaDto(legacyRow);
+
+    // Then: 例外で一覧全体を落とすことなく、原本 URL は公開せず undefined になる
     assert.equal(dto.playbackUrl, undefined);
   });
 });

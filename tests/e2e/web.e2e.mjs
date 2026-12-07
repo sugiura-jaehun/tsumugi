@@ -60,8 +60,8 @@ async function loginAsOwner(page) {
 
 describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', () => {
   it('PC Chrome: 初回新規登録 → 招待発行 → 家族一覧表示 → 写真アップロード・プレビュー → ログアウトが一貫動作する', async () => {
+    // Given: 全バックエンド (/ready=200) が稼働中で、デスクトップ幅 (1280x800) の Chrome 画面を開いた初期状態
     await waitForServerReady();
-
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
     });
@@ -71,7 +71,7 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
       await page.goto(WEB_URL, { waitUntil: 'networkidle' });
       await page.getByText('家族だけの思い出アルバム').waitFor({ timeout: 15_000 });
 
-      // 1. 新規登録（最初のユーザーなので管理者 owner になる）
+      // When: 初回管理者登録 → 招待コード発行 → 家族メンバー確認 → 写真追加 → プレビュー → 退出を順に操作する
       await page.getByRole('tab', { name: '新規登録' }).click();
       await page.getByPlaceholder('表示名').fill(OWNER_NAME);
       await page.getByPlaceholder('メールアドレス').fill(OWNER_EMAIL);
@@ -79,13 +79,11 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
       await page.getByRole('button', { name: '家族をはじめる' }).click();
       await page.getByText('家族の思い出を、ひとつに。').waitFor({ timeout: 15_000 });
 
-      // 2. 管理者向け：招待コード発行とパネル閉じる
       await page.getByRole('button', { name: '招待' }).click();
       await page.getByText('家族への招待コード').waitFor({ timeout: 10_000 });
       await page.getByRole('button', { name: '閉じる' }).click();
       assert.equal(await page.getByText('家族への招待コード').count(), 0);
 
-      // 3. 管理者向け：家族メンバー一覧表示と編集モーダル確認
       await page.getByRole('button', { name: '家族' }).click();
       await page.getByText('家族メンバー（1人）').waitFor({ timeout: 10_000 });
       await page.getByRole('button', { name: '変更' }).click();
@@ -93,7 +91,6 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
       await page.getByRole('button', { name: 'キャンセル' }).click();
       await page.getByRole('button', { name: '家族' }).click();
 
-      // 4. 写真アップロード → weaver 変換完了（ready）→ プレビュー開閉
       const [fileChooser] = await Promise.all([
         page.waitForEvent('filechooser'),
         page.getByRole('button', { name: '追加' }).click(),
@@ -102,15 +99,15 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
 
       const card = page.getByRole('button', { name: `${OWNER_NAME}の写真を開く` }).first();
       await card.waitFor({ timeout: 20_000 });
-      // ポーリングで「閲覧用ファイルを準備中」が消える（ready になる）まで待機
       await page.getByText('閲覧用ファイルを準備中').waitFor({ state: 'hidden', timeout: 30_000 });
 
       await card.click();
       await page.getByRole('button', { name: 'プレビューを閉じる' }).waitFor({ timeout: 10_000 });
       await page.getByRole('button', { name: 'プレビューを閉じる' }).click();
 
-      // 5. ログアウトして認証画面へ戻る
       await page.getByRole('button', { name: '退出' }).click();
+
+      // Then: 変換完了後のプレビュー開閉まで成功し、ログアウト後に初期認証画面へ戻る
       await page.getByText('家族だけの思い出アルバム').waitFor({ timeout: 10_000 });
     } finally {
       await context.close();
@@ -118,6 +115,7 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
   });
 
   it('スマホ Android Chrome (Pixel 7): ログイン → 選択全解除で丸が消える → 左端 × 解除 → 赤い削除ボタンで削除できる', async () => {
+    // Given: 写真 1 件が登録済みの家族アカウントへ Pixel 7 (タッチ端末) のモバイル Chrome でログインした状態
     const context = await browser.newContext({
       ...devices['Pixel 7'],
     });
@@ -126,26 +124,23 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
     try {
       await loginAsOwner(page);
 
-      // 1. モバイル幅で横スクロール溢れが起きていないこと
       const hasHorizontalOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1,
       );
       assert.equal(hasHorizontalOverflow, false, 'スマホ画面で横スクロールが発生しないこと');
 
-      // 2. 選択ボタンからチェックを付け、手動でチェックを外したら選択モード（丸）が自動で消えること
+      // When: 選択チェックの ON/OFF、左端 × ボタンでの選択解除、および未完了レコードを含む 2 件一括削除を実行する
       await page.getByRole('button', { name: '選択' }).click();
       const checkbox = page.getByRole('checkbox').first();
       await checkbox.waitFor({ timeout: 10_000 });
       await checkbox.click();
 
       await page.getByText('1件を選択中').waitFor({ timeout: 5_000 });
-      // チェックを外して 0 件にする → 下部バーも丸（checkbox）も自動で消える
       await checkbox.click();
       await page.getByText('1件を選択中').waitFor({ state: 'hidden', timeout: 5_000 });
       await page.getByRole('checkbox').first().waitFor({ state: 'hidden', timeout: 5_000 });
       assert.equal(await page.getByRole('checkbox').count(), 0);
 
-      // 3. 再度選択し、左端の ×（選択を解除）ボタンで解除できること
       await page.getByRole('button', { name: '選択' }).click();
       await page.getByRole('checkbox').first().click();
 
@@ -165,7 +160,6 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
       await page.getByRole('checkbox').first().waitFor({ state: 'hidden', timeout: 5_000 });
       assert.equal(await page.getByRole('checkbox').count(), 0);
 
-      // 4. 途中で止まったアップロード（uploading 状態）を API で作り、通常写真とまとめて赤い削除ボタンで削除できること
       const loginRes = await fetch(`${API_URL}/v1/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -200,7 +194,7 @@ describe('ito 画面 E2E テスト（PC Chrome + スマホ Android Chrome）', (
       });
       await page.getByRole('button', { name: '選択した項目を削除' }).click();
 
-      // すべて削除されて空状態メッセージに戻る
+      // Then: 選択丸の擬似ホバー残留なく動作し、全件削除後に空状態メッセージへ遷移する
       await page.getByText('まだ思い出がありません').waitFor({ timeout: 15_000 });
     } finally {
       await context.close();

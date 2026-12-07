@@ -35,21 +35,33 @@ describe('ダウンロード対象選別・ファイル名生成（ito/services/
   ];
 
   it('動画は .mp4、写真および Live Photo は静止画 .jpg の保存ファイル名を生成する', () => {
-    assert.equal(buildDownloadFileName(sampleItems[0]), 'tsumugi-img-1.jpg');
-    assert.equal(buildDownloadFileName(sampleItems[1]), 'tsumugi-live-1.jpg');
-    assert.equal(buildDownloadFileName(sampleItems[2]), 'tsumugi-vid-1.mp4');
+    // Given: 写真・Live Photo・動画の 3 種類のメディア要素
+    const [photo, livePhoto, video] = sampleItems;
+
+    // When: 保存用ファイル名をそれぞれ生成する
+    const photoName = buildDownloadFileName(photo);
+    const liveName = buildDownloadFileName(livePhoto);
+    const videoName = buildDownloadFileName(video);
+
+    // Then: 動画のみ .mp4、写真と Live Photo は .jpg のファイル名になる
+    assert.equal(photoName, 'tsumugi-img-1.jpg');
+    assert.equal(liveName, 'tsumugi-live-1.jpg');
+    assert.equal(videoName, 'tsumugi-vid-1.mp4');
   });
 
   it('playbackUrl を持つ ready メディアのみを抽出し、対象が 0 件ならエラーを投げる', () => {
+    // Given: 閲覧用 URL を持つ ready 3 件と URL 未発行の processing 1 件を含む選択リスト
+    const onlyPending = [sampleItems[3]];
+
+    // When: 混在リストおよび未完了のみのリストからダウンロード可能項目を選別する
     const selected = selectDownloadableItems(sampleItems);
+    const selectEmptyAction = () => selectDownloadableItems(onlyPending);
+
+    // Then: ready の 3 件のみ抽出され、対象 0 件の場合はエラーメッセージが送出される
     assert.deepEqual(
       selected.map((item) => item.id),
       ['img-1', 'live-1', 'vid-1'],
     );
-
-    assert.throws(
-      () => selectDownloadableItems([sampleItems[3]]),
-      /ダウンロードできる写真・動画が選択されていません/,
-    );
+    assert.throws(selectEmptyAction, /ダウンロードできる写真・動画が選択されていません/);
   });
 });
