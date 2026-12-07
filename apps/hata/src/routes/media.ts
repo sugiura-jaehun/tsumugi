@@ -146,9 +146,19 @@ const defaultDeps: MediaRouteDeps = {
   deleteObjectIfWritable: (key) => deleteObjectIfWritable(key),
 };
 
+function tryCreateDownloadUrl(key: string | null): string | undefined {
+  if (!key) return undefined;
+  try {
+    return createDownloadUrl(key);
+  } catch {
+    // 旧構成の未移行データ（original/ を指すキー等）が混在していても一覧取得全体を 400 で落とさない。
+    return undefined;
+  }
+}
+
 /**
  * DB 行をクライアント向けの共有契約 DTO へ変換する。
- * 変換が完了した `ready` 状態に限り、15 分有効の署名付き URL を発行する。
+ * 変換が完了した `ready` 状態かつ変換済みカテゴリのキーに限り、15 分有効の署名付き URL を発行する。
  */
 export function toMediaDto(row: MediaRow): MediaDto {
   const isReady = row.status === 'ready';
@@ -162,12 +172,9 @@ export function toMediaDto(row: MediaRow): MediaDto {
       id: row.author_id,
       name: row.display_name,
     },
-    playbackUrl: isReady && row.processed_key ? createDownloadUrl(row.processed_key) : undefined,
-    pairedVideoUrl:
-      isReady && row.processed_paired_video_key
-        ? createDownloadUrl(row.processed_paired_video_key)
-        : undefined,
-    thumbnailUri: isReady && row.thumbnail_key ? createDownloadUrl(row.thumbnail_key) : undefined,
+    playbackUrl: isReady ? tryCreateDownloadUrl(row.processed_key) : undefined,
+    pairedVideoUrl: isReady ? tryCreateDownloadUrl(row.processed_paired_video_key) : undefined,
+    thumbnailUri: isReady ? tryCreateDownloadUrl(row.thumbnail_key) : undefined,
   };
 }
 

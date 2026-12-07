@@ -6,6 +6,7 @@ import { newId } from '../auth.js';
 import { AppError, registerErrorHandler } from '../errors.js';
 import {
   registerMediaRoutes,
+  toMediaDto,
   type DeletableMediaRow,
   type MediaRow,
 } from './media.js';
@@ -293,5 +294,24 @@ describe('メディア一覧・詳細・削除 API（routes/media）', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('旧形式の original キーを持つレコードが含まれていても例外を投げず URL 未付与として扱う', () => {
+    const familyId = newId();
+    const id = newId();
+    const dto = toMediaDto({
+      id,
+      kind: 'image',
+      status: 'ready',
+      caption: null,
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      author_id: newId(),
+      display_name: '管理者',
+      paired_video_key: `${familyId}/original/${id}.jpg`,
+      processed_key: `${familyId}/original/${id}.jpg`,
+      processed_paired_video_key: null,
+      thumbnail_key: null,
+    });
+    assert.equal(dto.playbackUrl, undefined);
   });
 });
